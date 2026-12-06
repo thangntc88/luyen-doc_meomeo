@@ -1,0 +1,6 @@
+flask
+edge-tts
+deep-translator
+eng-to-ipa
+requests
+gunicorn
