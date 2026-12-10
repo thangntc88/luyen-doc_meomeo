@@ -27,7 +27,7 @@ COMMON_WORDS = {
     "how", "our", "work", "first", "well", "way", "even", "new", "want", "because",
     "any", "these", "give", "day", "most", "us", "is", "are", "was", "were", "been",
     "has", "had", "did", "does", "am", "very", "more", "much", "many", "such", "may",
-    "which", "where", "while", "should", "before"
+    "which", "where", "while", "should", "before", "into", "onto", "upon", "over"
 }
 
 HTML_PAGE = """<!DOCTYPE html>
@@ -60,7 +60,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
     textarea {
       width: 100%;
-      height: 170px;
+      height: 160px;
       padding: 12px;
       border: 1px solid #cbd5e1;
       border-radius: 8px;
@@ -72,32 +72,36 @@ HTML_PAGE = """<!DOCTYPE html>
     .reader-box {
       display: none;
       margin-top: 12px;
-      padding: 16px;
-      background: #f8fafc;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
+      padding: 16px 18px;
+      background: #ffffff;
+      border: 1.5px solid #94a3b8;
+      border-radius: 10px;
       font-size: var(--font-size);
-      line-height: 1.85;
+      line-height: 1.9;
+      user-select: text;
+      -webkit-user-select: text;
     }
     .reader-line {
-      margin: 0 0 10px 0;
+      margin: 0 0 12px 0;
     }
     .reader-line:last-child {
       margin-bottom: 0;
     }
     .reader-heading {
-      font-weight: 800;
+      font-weight: 900;
       color: #0f172a;
-      font-size: calc(var(--font-size) + 2px);
-      margin-top: 14px;
-      margin-bottom: 6px;
+      font-size: calc(var(--font-size) + 3px);
+      margin: 16px 0 8px 0;
+      padding-bottom: 4px;
+      border-bottom: 1px solid #e2e8f0;
     }
     .vocab-mark {
-      font-weight: 700;
-      color: #1d4ed8;
-      background: #eff6ff;
-      padding: 1px 4px;
+      font-weight: 800;
+      color: #1e3a8a;
+      background: #fef08a;
+      padding: 1px 5px;
       border-radius: 4px;
+      border-bottom: 2px solid #2563eb;
     }
     .meta-row {
       display: flex;
@@ -140,9 +144,7 @@ HTML_PAGE = """<!DOCTYPE html>
       align-items: center;
       justify-content: center;
     }
-    .btn-speaker:hover {
-      background: #d1fae5;
-    }
+    .btn-speaker:hover { background: #d1fae5; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .status { font-size: 13px; color: #475569; margin-left: auto; }
     .audio-wrap {
@@ -167,14 +169,15 @@ HTML_PAGE = """<!DOCTYPE html>
     #selPopup {
       position: fixed;
       display: none;
-      z-index: 9999;
+      z-index: 99999;
       background: #0f172a;
       color: #fff;
       padding: 10px 12px;
       border-radius: 10px;
-      box-shadow: 0 6px 20px rgba(0,0,0,0.25);
-      max-width: 360px;
-      min-width: 220px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.35);
+      border: 1px solid #334155;
+      max-width: 380px;
+      min-width: 240px;
       font-size: 13.5px;
     }
     #selPopup .pop-actions {
@@ -185,7 +188,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
     #selPopup button {
       padding: 5px 10px;
-      font-size: 12px;
+      font-size: 12.5px;
       border-radius: 6px;
       border: none;
       cursor: pointer;
@@ -193,7 +196,7 @@ HTML_PAGE = """<!DOCTYPE html>
     .pop-tr { background: #3b82f6; color: #fff; }
     .pop-sp { background: #10b981; color: #fff; }
     .pop-cl { background: #475569; color: #fff; margin-left: auto; }
-    #popResult { white-space: pre-wrap; line-height: 1.5; color: #f1f5f9; }
+    #popResult { white-space: pre-wrap; line-height: 1.55; color: #f8fafc; }
   </style>
 </head>
 <body>
@@ -259,9 +262,9 @@ HTML_PAGE = """<!DOCTYPE html>
 
   <div id="selPopup">
     <div class="pop-actions">
-      <button class="pop-tr" onclick="lookupSelection()">IPA & Dịch</button>
-      <button class="pop-sp" onclick="speakSelection()">🔊 Đọc</button>
-      <button class="pop-cl" onclick="hidePopup()">×</button>
+      <button class="pop-tr" onmousedown="event.preventDefault()" onclick="lookupSelection()">IPA & Dịch</button>
+      <button class="pop-sp" onmousedown="event.preventDefault()" onclick="speakSelection()">🔊 Đọc</button>
+      <button class="pop-cl" onmousedown="event.preventDefault()" onclick="hidePopup()">×</button>
     </div>
     <div id="popResult">Bấm "IPA & Dịch" hoặc "🔊 Đọc" cho phần đã chọn.</div>
   </div>
@@ -269,12 +272,14 @@ HTML_PAGE = """<!DOCTYPE html>
   <script>
     const ta = document.getElementById("inputText");
     const reader = document.getElementById("formattedReader");
+    const popup = document.getElementById("selPopup");
     const cc = document.getElementById("charCount");
     const fontRange = document.getElementById("fontRange");
     const fontVal = document.getElementById("fontVal");
     let currentSelectedText = "";
     let activeAudio = null;
     let currentVocabWords = [];
+    let popupTimer = null;
 
     function escapeHtml(str) {
       return str
@@ -291,10 +296,9 @@ HTML_PAGE = """<!DOCTYPE html>
     function isHeadingLine(line) {
       const t = line.trim();
       if (!t) return false;
-      if (/^(part|section|unit|chapter|question)\s+\d+/i.test(t)) return true;
-      if (/^for the follow-up questions:?$/i.test(t)) return true;
-      const wordCount = t.split(/\s+/).length;
-      if (wordCount <= 9 && !/[.!?]$/.test(t) && !/,$/.test(t)) return true;
+      if (/^(part|section|unit|chapter|question|topic|follow-up|task)\b/i.test(t)) return true;
+      const wordCount = t.split(/\\s+/).length;
+      if (wordCount <= 12 && !/[.!?,:;]$/.test(t)) return true;
       return false;
     }
 
@@ -307,7 +311,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
       const vocabSet = new Set((vocabList || []).map(v => (v.word || "").toLowerCase()).filter(Boolean));
       const vocabPattern = vocabSet.size > 0
-        ? new RegExp(`\\b(${Array.from(vocabSet).map(escapeRegExp).join("|")})\\b`, "gi")
+        ? new RegExp(`\\b(${Array.from(vocabSet).map(escapeRegExp).join("|")})[a-z]*\\b`, "gi")
         : null;
 
       const lines = cleaned.split("\\n");
@@ -365,7 +369,7 @@ HTML_PAGE = """<!DOCTYPE html>
         renderFormattedReader(cleaned);
         reader.style.display = "block";
         cc.textContent = ta.value.length.toLocaleString() + " ký tự";
-      }, 10);
+      }, 15);
     });
 
     fontRange.addEventListener("input", () => {
@@ -384,24 +388,54 @@ HTML_PAGE = """<!DOCTYPE html>
       }
     }
 
-    document.addEventListener("mouseup", (e) => {
-      const popup = document.getElementById("selPopup");
-      if (popup.contains(e.target)) return;
-      const sel = window.getSelection().toString().trim();
-      if (sel && sel.length > 0 && sel.length <= 800) {
-        currentSelectedText = sel;
-        const preview = sel.length > 60 ? sel.slice(0, 60) + "..." : sel;
-        document.getElementById("popResult").textContent = `Đã chọn: "${preview}"`;
-        popup.style.display = "block";
-        const x = Math.min(window.innerWidth - 375, Math.max(12, e.pageX));
-        const y = Math.min(window.innerHeight - 150, Math.max(12, e.pageY - window.scrollY + 12));
-        popup.style.left = x + "px";
-        popup.style.top = y + "px";
+    function showPopupForSelection(clientX, clientY) {
+      const selObj = window.getSelection();
+      const sel = selObj ? selObj.toString().trim() : "";
+      if (!sel || sel.length === 0 || sel.length > 800) return;
+
+      currentSelectedText = sel;
+      const preview = sel.length > 50 ? sel.slice(0, 50) + "..." : sel;
+      document.getElementById("popResult").textContent = `Đã chọn: "${preview}"`;
+      popup.style.display = "block";
+
+      let leftPos = 24;
+      let topPos = 80;
+      if (selObj && selObj.rangeCount > 0) {
+        const rect = selObj.getRangeAt(0).getBoundingClientRect();
+        if (rect && (rect.width > 0 || rect.height > 0)) {
+          leftPos = Math.min(window.innerWidth - 390, Math.max(12, rect.left));
+          topPos = Math.min(window.innerHeight - 160, Math.max(12, rect.bottom + 8));
+          popup.style.left = leftPos + "px";
+          popup.style.top = topPos + "px";
+          return;
+        }
       }
+
+      if (typeof clientX === "number" && typeof clientY === "number") {
+        leftPos = Math.min(window.innerWidth - 390, Math.max(12, clientX));
+        topPos = Math.min(window.innerHeight - 160, Math.max(12, clientY + 12));
+      }
+      popup.style.left = leftPos + "px";
+      popup.style.top = topPos + "px";
+    }
+
+    document.addEventListener("mouseup", (e) => {
+      if (popup.contains(e.target)) return;
+      clearTimeout(popupTimer);
+      popupTimer = setTimeout(() => showPopupForSelection(e.clientX, e.clientY), 30);
+    });
+
+    document.addEventListener("touchend", (e) => {
+      if (popup.contains(e.target)) return;
+      const touch = e.changedTouches && e.changedTouches[0];
+      clearTimeout(popupTimer);
+      popupTimer = setTimeout(() => {
+        showPopupForSelection(touch ? touch.clientX : null, touch ? touch.clientY : null);
+      }, 60);
     });
 
     function hidePopup() {
-      document.getElementById("selPopup").style.display = "none";
+      popup.style.display = "none";
     }
 
     async function lookupSelection() {
