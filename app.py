@@ -8,7 +8,7 @@ import webbrowser
 from deep_translator import GoogleTranslator
 import edge_tts
 import eng_to_ipa as ipa
-from flask import Flask, jsonify, render_template_string, request, send_file
+from flask import Flask, jsonify, request, send_file
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -30,7 +30,7 @@ COMMON_WORDS = {
     "which", "where", "while", "should", "before", "into", "onto", "upon", "over"
 }
 
-HTML_PAGE = """<!DOCTYPE html>
+HTML_PAGE = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
@@ -81,12 +81,8 @@ HTML_PAGE = """<!DOCTYPE html>
       user-select: text;
       -webkit-user-select: text;
     }
-    .reader-line {
-      margin: 0 0 12px 0;
-    }
-    .reader-line:last-child {
-      margin-bottom: 0;
-    }
+    .reader-line { margin: 0 0 12px 0; }
+    .reader-line:last-child { margin-bottom: 0; }
     .reader-heading {
       font-weight: 900;
       color: #0f172a;
@@ -96,12 +92,9 @@ HTML_PAGE = """<!DOCTYPE html>
       border-bottom: 1px solid #e2e8f0;
     }
     .vocab-mark {
-      font-weight: 800;
-      color: #1e3a8a;
-      background: #fef08a;
-      padding: 1px 5px;
-      border-radius: 4px;
-      border-bottom: 2px solid #2563eb;
+      font-weight: 900;
+      font-size: 1.12em;
+      color: inherit;
     }
     .meta-row {
       display: flex;
@@ -165,7 +158,6 @@ HTML_PAGE = """<!DOCTYPE html>
     .ipa { color: #2563eb; font-weight: 600; }
     .trans { white-space: pre-wrap; font-size: var(--font-size); line-height: 1.75; }
 
-    /* Popup từ điển khi bôi đen */
     #selPopup {
       position: fixed;
       display: none;
@@ -213,7 +205,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <div class="card">
       <textarea id="inputText" placeholder="Dán văn bản tiếng Anh vào đây (không giới hạn ký tự, giữ xuống dòng và nhịp ngắt khi đọc)..."></textarea>
-      <div id="formattedReader" class="reader-box" title="Bôi đen từ hoặc câu để tự động xem IPA, nghĩa và nghe đọc"></div>
+      <div id="formattedReader" class="reader-box" title="Bôi đen từ hoặc câu để xem IPA, nghĩa và nghe đọc"></div>
 
       <div class="meta-row">
         <span id="charCount">0 ký tự</span>
@@ -233,10 +225,12 @@ HTML_PAGE = """<!DOCTYPE html>
         </select>
 
         <select id="rateSelect">
-          <option value="-25%">Tốc độ: 0.75x</option>
-          <option value="-10%" selected>Tốc độ: 0.9x (-10%)</option>
           <option value="+0%">Tốc độ: 1.0x (Chuẩn)</option>
-          <option value="+15%">Tốc độ: 1.15x</option>
+          <option value="-10%" selected>Tốc độ: 0.9x</option>
+          <option value="-20%">Tốc độ: 0.8x</option>
+          <option value="-30%">Tốc độ: 0.7x</option>
+          <option value="-40%">Tốc độ: 0.6x</option>
+          <option value="-50%">Tốc độ: 0.5x</option>
         </select>
 
         <button id="btn2" class="btn-2" onclick="runTTS()">2. Đọc đoạn văn</button>
@@ -299,17 +293,22 @@ HTML_PAGE = """<!DOCTYPE html>
         .replace(/"/g, "&quot;");
     }
 
-    function escapeRegExp(str) {
-      return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }
-
     function isHeadingLine(line) {
       const t = line.trim();
       if (!t) return false;
       if (/^(part|section|unit|chapter|question|topic|follow-up|task)\b/i.test(t)) return true;
-      const wordCount = t.split(/\\s+/).length;
+      const wordCount = t.split(/\s+/).length;
       if (wordCount <= 12 && !/[.!?,:;]$/.test(t)) return true;
       return false;
+    }
+
+    function normalizeTextKeepBreaks(raw) {
+      return raw
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
     }
 
     function renderFormattedReader(rawText, vocabList = currentVocabWords) {
@@ -320,25 +319,22 @@ HTML_PAGE = """<!DOCTYPE html>
       }
 
       const vocabSet = new Set((vocabList || []).map(v => (v.word || "").toLowerCase()).filter(Boolean));
-      const vocabPattern = vocabSet.size > 0
-        ? new RegExp(`\\b(${Array.from(vocabSet).map(escapeRegExp).join("|")})[a-z]*\\b`, "gi")
-        : null;
-
-      const lines = cleaned.split("\\n");
       const htmlLines = [];
 
-      for (const line of lines) {
+      for (const line of cleaned.split("\n")) {
         if (!line.trim()) continue;
-        const heading = isHeadingLine(line);
-        let safe = escapeHtml(line);
 
-        if (heading) {
-          htmlLines.push(`<div class="reader-heading">${safe}</div>`);
+        if (isHeadingLine(line)) {
+          htmlLines.push(`<div class="reader-heading">${escapeHtml(line)}</div>`);
         } else {
-          if (vocabPattern) {
-            safe = safe.replace(vocabPattern, match => `<span class="vocab-mark">${match}</span>`);
-          }
-          htmlLines.push(`<p class="reader-line">${safe}</p>`);
+          const html = line.split(/([A-Za-z]+)/).map(tok => {
+            const safe = escapeHtml(tok);
+            if (tok.length >= 4 && vocabSet.has(tok.toLowerCase())) {
+              return `<span class="vocab-mark">${safe}</span>`;
+            }
+            return safe;
+          }).join("");
+          htmlLines.push(`<p class="reader-line">${html}</p>`);
         }
       }
 
@@ -354,15 +350,6 @@ HTML_PAGE = """<!DOCTYPE html>
       }
       activeAudio = new Audio(url);
       activeAudio.play();
-    }
-
-    function normalizeTextKeepBreaks(raw) {
-      return raw
-        .replace(/\\r\\n/g, "\\n")
-        .replace(/\\r/g, "\\n")
-        .replace(/[ \\t]+/g, " ")
-        .replace(/\\n{3,}/g, "\\n\\n")
-        .trim();
     }
 
     ta.addEventListener("input", () => {
@@ -410,7 +397,7 @@ HTML_PAGE = """<!DOCTYPE html>
         });
         const d = await r.json();
         if (reqId !== lookupReqId) return;
-        const ipaLine = d.ipa ? `IPA: ${d.ipa}\\n` : "";
+        const ipaLine = d.ipa ? `IPA: ${d.ipa}\n` : "";
         popRes.textContent = `${ipaLine}Nghĩa: ${d.translation || "(Không có kết quả)"}`;
       } catch (e) {
         if (reqId !== lookupReqId) return;
@@ -530,7 +517,7 @@ HTML_PAGE = """<!DOCTYPE html>
       if (!text) return alert("Vui lòng nhập đoạn văn tiếng Anh.");
       ta.value = text;
       reader.style.display = "block";
-      renderFormattedReader(text);
+      renderFormattedReader(text, []);
 
       const btn = document.getElementById("btn1");
       const st = document.getElementById("status");
@@ -667,7 +654,7 @@ def translate_safe(text: str) -> str:
 
 @app.route("/")
 def index():
-    return render_template_string(HTML_PAGE)
+    return HTML_PAGE
 
 
 @app.route("/lookup_selection", methods=["POST"])
