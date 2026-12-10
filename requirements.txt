@@ -4,3 +4,4 @@ deep-translator
 eng-to-ipa
 requests
 gunicorn
+anthropic
