@@ -2,9 +2,8 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
-import threading
+import time
 import uuid
-import webbrowser
 from deep_translator import GoogleTranslator
 import edge_tts
 import eng_to_ipa as ipa
@@ -28,6 +27,18 @@ COMMON_WORDS = {
     "any", "these", "give", "day", "most", "us", "is", "are", "was", "were", "been",
     "has", "had", "did", "does", "am", "very", "more", "much", "many", "such", "may",
     "which", "where", "while", "should", "before", "into", "onto", "upon", "over"
+}
+
+# Bảng sửa tay: ưu tiên cao nhất. Thêm từ đọc sai vào đây, viết chữ thường.
+VI_OVERRIDES = {
+    "question": "quét-sừn",
+    "location": "lô-cây-sừn",
+    "the": "đơ",
+    "a": "ơ",
+    "of": "óp",
+    "and": "en",
+    "to": "tu",
+    "is": "iz",
 }
 
 VI_VOWELS = {
@@ -60,157 +71,85 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Edge-TTS Reader & Phiên Âm</title>
   <style>
-    :root {
-      --font-size: 17px;
-    }
+    :root { --font-size: 17px; }
     body {
       font-family: "Segoe UI", Arial, sans-serif;
-      background: #f8fafc;
-      color: #0f172a;
-      margin: 0;
-      padding: 18px;
-      line-height: 1.65;
+      background: #f8fafc; color: #0f172a;
+      margin: 0; padding: 18px; line-height: 1.65;
     }
     .wrap { max-width: 1100px; margin: 0 auto; }
     h1 { font-size: 21px; margin: 0 0 14px; }
     .card {
-      background: #fff;
-      border: 1px solid #e2e8f0;
-      border-radius: 12px;
-      padding: 16px;
-      margin-bottom: 16px;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+      background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
+      padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04);
     }
     textarea {
-      width: 100%;
-      height: 160px;
-      padding: 12px;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      font-size: var(--font-size);
-      line-height: 1.7;
-      box-sizing: border-box;
-      resize: vertical;
+      width: 100%; height: 160px; padding: 12px;
+      border: 1px solid #cbd5e1; border-radius: 8px;
+      font-size: var(--font-size); line-height: 1.7;
+      box-sizing: border-box; resize: vertical;
     }
     .reader-box {
-      display: none;
-      margin-top: 12px;
-      padding: 16px 18px;
-      background: #ffffff;
-      border: 1.5px solid #94a3b8;
-      border-radius: 10px;
-      font-size: var(--font-size);
-      line-height: 1.9;
-      user-select: text;
-      -webkit-user-select: text;
+      display: none; margin-top: 12px; padding: 16px 18px;
+      background: #ffffff; border: 1.5px solid #94a3b8; border-radius: 10px;
+      font-size: var(--font-size); line-height: 1.9;
+      user-select: text; -webkit-user-select: text;
     }
     .reader-line { margin: 0 0 12px 0; }
     .reader-line:last-child { margin-bottom: 0; }
     .reader-heading {
-      font-weight: 900;
-      color: #0f172a;
+      font-weight: 900; color: #0f172a;
       font-size: calc(var(--font-size) + 3px);
-      margin: 16px 0 8px 0;
-      padding-bottom: 4px;
+      margin: 16px 0 8px 0; padding-bottom: 4px;
       border-bottom: 1px solid #e2e8f0;
     }
-    .vocab-mark {
-      font-weight: 900;
-      font-size: 1.12em;
-      color: inherit;
-    }
+    .vocab-mark { font-weight: 900; font-size: 1.12em; color: inherit; }
     .vi-box {
-      display: none;
-      margin-top: 12px;
-      padding: 14px 18px;
-      background: #f0fdf4;
-      border: 1.5px solid #86efac;
-      border-radius: 10px;
-      font-size: var(--font-size);
-      line-height: 1.9;
-      user-select: text;
-      -webkit-user-select: text;
+      display: none; margin-top: 12px; padding: 16px 18px;
+      background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px;
+      font-size: var(--font-size); line-height: 1.9;
+      user-select: text; -webkit-user-select: text;
     }
-    .vi-read {
-      color: #047857;
-      font-weight: 700;
-      font-size: 0.85em;
-    }
+    .vi-title { font-weight: 800; color: #047857; margin-bottom: 8px; font-size: 14px; }
     .kara-box {
-      display: none;
-      margin-top: 12px;
-      padding: 16px 18px;
-      background: #fffbeb;
-      border: 1.5px solid #fcd34d;
-      border-radius: 10px;
-      font-size: var(--font-size);
-      line-height: 1.9;
-      user-select: text;
-      -webkit-user-select: text;
+      display: none; margin-top: 12px; padding: 16px 18px;
+      background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 10px;
+      font-size: var(--font-size); line-height: 1.9;
+      user-select: text; -webkit-user-select: text;
     }
-    .kw {
-      color: #94a3b8;
-      transition: color 0.15s, font-size 0.15s;
-    }
+    .kw { color: #94a3b8; transition: color 0.15s, font-size 0.15s; }
     .kw.done { color: #0f172a; }
     .kw.cur {
-      color: #dc2626;
-      font-weight: 900;
-      font-size: 1.18em;
+      color: #dc2626; font-weight: 900; font-size: 1.18em;
       text-shadow: 0 0 10px rgba(220, 38, 38, 0.35);
     }
     .meta-row {
-      display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
-      font-size: 13px;
-      color: #64748b;
-      margin-top: 6px;
+      display: flex; justify-content: space-between; flex-wrap: wrap;
+      gap: 8px; font-size: 13px; color: #64748b; margin-top: 6px;
     }
     .controls {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-top: 12px;
-      align-items: center;
+      display: flex; flex-wrap: wrap; gap: 10px;
+      margin-top: 12px; align-items: center;
     }
     button, select, input[type="range"] {
-      padding: 8px 12px;
-      border-radius: 8px;
-      font-size: 14px;
-      font-weight: 600;
-      border: 1px solid #cbd5e1;
-      cursor: pointer;
+      padding: 8px 12px; border-radius: 8px; font-size: 14px; font-weight: 600;
+      border: 1px solid #cbd5e1; cursor: pointer;
     }
     select { background: #fff; color: #0f172a; }
     .btn-1 { background: #2563eb; color: #fff; border: none; }
     .btn-2 { background: #059669; color: #fff; border: none; }
     .btn-sub { background: #e2e8f0; color: #0f172a; border: none; }
     .btn-speaker {
-      background: #ecfdf5;
-      color: #047857;
-      border: 1px solid #a7f3d0;
-      padding: 5px 10px;
-      font-size: 15px;
-      line-height: 1;
-      border-radius: 7px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
+      background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;
+      padding: 5px 10px; font-size: 15px; line-height: 1; border-radius: 7px;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
     }
     .btn-speaker:hover { background: #d1fae5; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .status { font-size: 13px; color: #475569; margin-left: auto; }
     .audio-wrap {
-      display: none;
-      align-items: center;
-      gap: 12px;
-      margin-top: 12px;
-      padding: 10px 12px;
-      background: #f1f5f9;
-      border-radius: 8px;
+      display: none; align-items: center; gap: 12px; margin-top: 12px;
+      padding: 10px 12px; background: #f1f5f9; border-radius: 8px;
     }
     audio { flex: 1; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -220,44 +159,19 @@ HTML_PAGE = r"""<!DOCTYPE html>
     th { background: #f1f5f9; font-size: 14px; }
     .ipa { color: #2563eb; font-weight: 600; }
     .trans { white-space: pre-wrap; font-size: var(--font-size); line-height: 1.75; }
-
     #selPopup {
-      position: fixed;
-      display: none;
-      z-index: 99999;
-      background: #0f172a;
-      color: #fff;
-      padding: 10px 12px;
-      border-radius: 10px;
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.35);
-      border: 1px solid #334155;
-      max-width: 390px;
-      min-width: 245px;
-      font-size: 13.5px;
+      position: fixed; display: none; z-index: 99999;
+      background: #0f172a; color: #fff; padding: 10px 12px; border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.35); border: 1px solid #334155;
+      max-width: 390px; min-width: 245px; font-size: 13.5px;
     }
-    #selPopup .pop-actions {
-      display: flex;
-      gap: 6px;
-      margin-bottom: 8px;
-      align-items: center;
-    }
-    #selPopup button {
-      padding: 5px 10px;
-      font-size: 12.5px;
-      border-radius: 6px;
-      border: none;
-      cursor: pointer;
-    }
+    #selPopup .pop-actions { display: flex; gap: 6px; margin-bottom: 8px; align-items: center; }
+    #selPopup button { padding: 5px 10px; font-size: 12.5px; border-radius: 6px; border: none; cursor: pointer; }
     .pop-sp { background: #10b981; color: #fff; }
     .pop-cl { background: #475569; color: #fff; margin-left: auto; }
     .pop-sel-label {
-      font-size: 12px;
-      color: #93c5fd;
-      font-weight: 600;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 210px;
+      font-size: 12px; color: #93c5fd; font-weight: 600;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px;
     }
     #popResult { white-space: pre-wrap; line-height: 1.55; color: #f8fafc; }
   </style>
@@ -283,7 +197,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="controls">
         <button id="btn1" class="btn-1" onclick="runAnalyze()">1. Phiên âm từ khó & Dịch</button>
         <button class="btn-sub" onclick="toggleReaderView()">Xem / Ẩn vùng bôi đen</button>
-        <button class="btn-sub" onclick="toggleViReading()">3. Cách đọc tiếng Việt</button>
+        <button class="btn-sub" onclick="toggleViReading()">3. Đọc theo tiếng Việt</button>
 
         <select id="voiceSelect">
           <option value="en-US-AriaNeural">US - Nữ (AriaNeural)</option>
@@ -353,6 +267,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     let lookupReqId = 0;
     let karaTimings = [];
     let karaEls = [];
+    let viCache = {};
 
     const WORD_SPLIT = /([A-Za-z]+(?:'[A-Za-z]+)?)/;
 
@@ -388,13 +303,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
         reader.innerHTML = "";
         return;
       }
-
       const vocabSet = new Set((vocabList || []).map(v => (v.word || "").toLowerCase()).filter(Boolean));
       const htmlLines = [];
-
       for (const line of cleaned.split("\n")) {
         if (!line.trim()) continue;
-
         if (isHeadingLine(line)) {
           htmlLines.push(`<div class="reader-heading">${escapeHtml(line)}</div>`);
         } else {
@@ -408,47 +320,60 @@ HTML_PAGE = r"""<!DOCTYPE html>
           htmlLines.push(`<p class="reader-line">${html}</p>`);
         }
       }
-
       reader.innerHTML = htmlLines.join("");
     }
 
-    function renderViReading() {
+    async function ensureViReadings(text) {
+      const words = [...new Set(
+        (text.match(/[A-Za-z]+(?:'[A-Za-z]+)?/g) || []).map(w => w.toLowerCase())
+      )];
+      const missing = words.filter(w => !(w in viCache));
+      if (!missing.length) return;
+      const r = await fetch("/vi_readings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ words: missing })
+      });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      Object.assign(viCache, d);
+    }
+
+    async function renderViReading() {
       const box = document.getElementById("viReading");
       const cleaned = normalizeTextKeepBreaks(ta.value);
       if (!cleaned) {
-        box.innerHTML = "Chưa có văn bản.";
+        box.innerHTML = '<div class="vi-title">Đọc theo tiếng Việt</div>Chưa có văn bản.';
         return;
       }
-      if (!currentVocabWords.length) {
-        box.innerHTML = "Hãy bấm nút 1 trước để tạo danh sách từ khó.";
+      box.innerHTML = '<div class="vi-title">Đọc theo tiếng Việt</div>Đang tạo cách đọc...';
+      try {
+        await ensureViReadings(cleaned);
+      } catch (e) {
+        box.innerHTML = '<div class="vi-title">Đọc theo tiếng Việt</div>Lỗi: ' + escapeHtml(e.message);
         return;
       }
-      const viMap = new Map(currentVocabWords.map(v => [v.word.toLowerCase(), v.vi]));
       const htmlLines = [];
       for (const line of cleaned.split("\n")) {
         if (!line.trim()) continue;
-        const html = line.split(WORD_SPLIT).map((tok, i) => {
-          const safe = escapeHtml(tok);
-          if (i % 2 === 0) return safe;
-          const vi = viMap.get(tok.toLowerCase());
-          if (tok.length >= 4 && vi && vi !== "—") {
-            return `${safe} <span class="vi-read">(${escapeHtml(vi)})</span>`;
-          }
-          return safe;
+        const text = line.split(WORD_SPLIT).map((tok, i) => {
+          if (i % 2 === 0) return escapeHtml(tok);
+          const vi = viCache[tok.toLowerCase()];
+          return escapeHtml(vi && vi !== "—" ? vi : tok);
         }).join("");
-        htmlLines.push(`<p class="reader-line">${html}</p>`);
+        htmlLines.push(`<p class="reader-line">${text}</p>`);
       }
-      box.innerHTML = htmlLines.join("");
+      box.innerHTML = '<div class="vi-title">Đọc theo tiếng Việt</div>' + htmlLines.join("");
     }
 
-    function toggleViReading() {
+    async function toggleViReading() {
       const box = document.getElementById("viReading");
       if (box.style.display === "block") {
         box.style.display = "none";
         return;
       }
-      renderViReading();
       box.style.display = "block";
+      await renderViReading();
     }
 
     function renderKaraoke(rawText) {
@@ -566,21 +491,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
       document.getElementById("popSelLabel").textContent = sel.length > 35 ? sel.slice(0, 35) + "..." : sel;
       popup.style.display = "block";
 
-      let leftPos = 24;
-      let topPos = 80;
       if (selObj && selObj.rangeCount > 0) {
         const rect = selObj.getRangeAt(0).getBoundingClientRect();
         if (rect && (rect.width > 0 || rect.height > 0)) {
-          leftPos = Math.min(window.innerWidth - 405, Math.max(12, rect.left));
-          topPos = Math.min(window.innerHeight - 170, Math.max(12, rect.bottom + 8));
-          popup.style.left = leftPos + "px";
-          popup.style.top = topPos + "px";
+          popup.style.left = Math.min(window.innerWidth - 405, Math.max(12, rect.left)) + "px";
+          popup.style.top = Math.min(window.innerHeight - 170, Math.max(12, rect.bottom + 8)) + "px";
         }
       } else if (typeof clientX === "number" && typeof clientY === "number") {
-        leftPos = Math.min(window.innerWidth - 405, Math.max(12, clientX));
-        topPos = Math.min(window.innerHeight - 170, Math.max(12, clientY + 12));
-        popup.style.left = leftPos + "px";
-        popup.style.top = topPos + "px";
+        popup.style.left = Math.min(window.innerWidth - 405, Math.max(12, clientX)) + "px";
+        popup.style.top = Math.min(window.innerHeight - 170, Math.max(12, clientY + 12)) + "px";
       }
 
       if (isNewText && sel !== lastLookedUpText) {
@@ -609,23 +528,28 @@ HTML_PAGE = r"""<!DOCTYPE html>
       lastLookedUpText = "";
     }
 
+    async function requestTTS(text, voice, rate) {
+      const r = await fetch("/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, voice, rate })
+      });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      return d;
+    }
+
     async function speakSelection() {
       if (!currentSelectedText) return;
       const popRes = document.getElementById("popResult");
       const prevText = popRes.textContent;
       popRes.textContent = "Đang tạo giọng đọc...";
       try {
-        const r = await fetch("/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: currentSelectedText,
-            voice: document.getElementById("voiceSelect").value,
-            rate: document.getElementById("rateSelect").value
-          })
-        });
-        const d = await r.json();
-        if (d.error) throw new Error(d.error);
+        const d = await requestTTS(
+          currentSelectedText,
+          document.getElementById("voiceSelect").value,
+          document.getElementById("rateSelect").value
+        );
         playAudioUrl(d.url);
         popRes.textContent = prevText && !prevText.startsWith("Đang tạo") ? prevText : "Đang đọc phần bôi đen...";
       } catch (e) {
@@ -641,17 +565,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
         btn.innerHTML = "⏳";
       }
       try {
-        const r = await fetch("/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: word,
-            voice: document.getElementById("voiceSelect").value,
-            rate: document.getElementById("rateSelect").value
-          })
-        });
-        const d = await r.json();
-        if (d.error) throw new Error(d.error);
+        const d = await requestTTS(
+          word,
+          document.getElementById("voiceSelect").value,
+          document.getElementById("rateSelect").value
+        );
         playAudioUrl(d.url);
       } catch (e) {
         alert("Lỗi đọc từ: " + e.message);
@@ -703,9 +621,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
           `;
         });
         document.getElementById("outGrid").style.display = "grid";
-        if (document.getElementById("viReading").style.display === "block") {
-          renderViReading();
-        }
         st.textContent = `Hoàn tất (${currentVocabWords.length} từ).`;
       } catch (e) {
         st.textContent = "Lỗi: " + e.message;
@@ -722,18 +637,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
       btn.disabled = true;
       st.textContent = "Đang tạo giọng đọc (giữ nhịp ngắt nghỉ)...";
       try {
-        const res = await fetch("/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text,
-            voice: document.getElementById("voiceSelect").value,
-            rate: document.getElementById("rateSelect").value
-          })
-        });
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
-
+        const data = await requestTTS(
+          text,
+          document.getElementById("voiceSelect").value,
+          document.getElementById("rateSelect").value
+        );
         karaTimings = data.timings || [];
         renderKaraoke(text);
 
@@ -815,7 +723,7 @@ def tokenize_ipa(s: str):
     return tokens
 
 
-def ipa_to_vi(ipa_str: str) -> str:
+def ipa_to_vi_rules(ipa_str: str) -> str:
     tokens = tokenize_ipa(ipa_str)
     if not any(t in VI_VOWELS for t in tokens):
         return "—"
@@ -831,7 +739,6 @@ def ipa_to_vi(ipa_str: str) -> str:
 
     out = []
     for idx, (onset, v) in enumerate(groups):
-        # s + stop (st, sp, sk, stʃ): bỏ âm bật sau s, giữ s (question -> quét-sừn)
         if len(onset) >= 2 and onset[0] == "s" and onset[1] in STOPS_AFTER_S:
             onset = ["s"] + onset[2:]
         coda = trailing if idx == len(groups) - 1 else []
@@ -845,11 +752,13 @@ def ipa_to_vi(ipa_str: str) -> str:
 
 
 def get_vi_reading(word: str) -> str:
+    if word in VI_OVERRIDES:
+        return VI_OVERRIDES[word]
     try:
         conv = ipa.convert(word)
         if not conv or "*" in conv:
             return "—"
-        return ipa_to_vi(conv)
+        return ipa_to_vi_rules(conv)
     except Exception:
         return "—"
 
@@ -885,10 +794,19 @@ def lookup_selection():
         if any(x != "/—/" for x in ipa_list):
             ipa_text = " ".join(ipa_list)
 
-    return jsonify({
-        "ipa": ipa_text,
-        "translation": translate_safe(snippet)
-    })
+    return jsonify({"ipa": ipa_text, "translation": translate_safe(snippet)})
+
+
+@app.route("/vi_readings", methods=["POST"])
+def vi_readings():
+    words = (request.json or {}).get("words", [])[:1000]
+    result = {}
+    for w in words:
+        w = str(w).strip().lower()
+        if not w or not re.search(r"[a-z]", w):
+            continue
+        result[w] = get_vi_reading(w)
+    return jsonify(result)
 
 
 @app.route("/analyze", methods=["POST"])
@@ -913,14 +831,20 @@ def analyze():
     vocab = []
     for idx, w in enumerate(words):
         meaning = raw_meanings[idx].strip() if idx < len(raw_meanings) and raw_meanings[idx].strip() else "—"
-        vocab.append({
-            "word": w,
-            "ipa": get_fast_ipa(w),
-            "meaning": meaning,
-            "vi": get_vi_reading(w)
-        })
+        vocab.append({"word": w, "ipa": get_fast_ipa(w), "meaning": meaning})
 
     return jsonify({"translation": translation, "vocab": vocab})
+
+
+def cleanup_old_audio(max_age_seconds: int = 3600):
+    now = time.time()
+    for f in os.listdir(AUDIO_DIR):
+        path = os.path.join(AUDIO_DIR, f)
+        try:
+            if now - os.path.getmtime(path) > max_age_seconds:
+                os.remove(path)
+        except Exception:
+            pass
 
 
 @app.route("/tts", methods=["POST"])
@@ -933,11 +857,7 @@ def tts():
     if not text:
         return jsonify({"error": "Nội dung trống"}), 400
 
-    for f in os.listdir(AUDIO_DIR):
-        try:
-            os.remove(os.path.join(AUDIO_DIR, f))
-        except Exception:
-            pass
+    cleanup_old_audio()
 
     filename = f"{uuid.uuid4().hex}.mp3"
     filepath = os.path.join(AUDIO_DIR, filename)
@@ -979,6 +899,6 @@ def audio(filename):
 
 
 if __name__ == "__main__":
-    print("Dang chay tai http://127.0.0.1:5050")
-    threading.Timer(1.0, lambda: webbrowser.open("http://127.0.0.1:5050")).start()
-    app.run(host="127.0.0.1", port=5050, debug=False, threaded=True)
+    port = int(os.environ.get("PORT", 5050))
+    print(f"Dang chay tai port {port}")
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
