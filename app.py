@@ -32,7 +32,7 @@ COMMON_WORDS = {
 
 VI_VOWELS = {
     "iː": "i", "i": "i", "ɪ": "i",
-    "e": "ê", "ɛ": "e", "eɪ": "ây", "æ": "e",
+    "e": "ê", "ɛ": "é", "eɪ": "ây", "æ": "e",
     "ɑː": "a", "ɑ": "a", "ʌ": "a", "ɒ": "o",
     "ɔː": "o", "ɔ": "o", "ɔɪ": "oi",
     "oʊ": "ô", "əʊ": "ô", "ʊ": "u", "uː": "u", "u": "u",
@@ -42,6 +42,7 @@ VI_VOWELS = {
 }
 
 VI_CONS = {
+    "kw": "qu",
     "p": "p", "b": "b", "t": "t", "d": "đ", "k": "c", "g": "g", "ɡ": "g",
     "f": "ph", "v": "v", "θ": "th", "ð": "đ", "s": "x", "z": "d",
     "ʃ": "s", "ʒ": "d", "tʃ": "ch", "dʒ": "gi", "ʧ": "ch", "ʤ": "gi",
@@ -50,6 +51,7 @@ VI_CONS = {
 }
 
 VI_TOKENS = sorted(set(VI_VOWELS) | set(VI_CONS), key=len, reverse=True)
+STOPS_AFTER_S = {"t", "tʃ", "p", "k"}
 
 HTML_PAGE = r"""<!DOCTYPE html>
 <html lang="vi">
@@ -133,6 +135,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
       color: #047857;
       font-weight: 700;
       font-size: 0.85em;
+    }
+    .kara-box {
+      display: none;
+      margin-top: 12px;
+      padding: 16px 18px;
+      background: #fffbeb;
+      border: 1.5px solid #fcd34d;
+      border-radius: 10px;
+      font-size: var(--font-size);
+      line-height: 1.9;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .kw {
+      color: #94a3b8;
+      transition: color 0.15s, font-size 0.15s;
+    }
+    .kw.done { color: #0f172a; }
+    .kw.cur {
+      color: #dc2626;
+      font-weight: 900;
+      font-size: 1.18em;
+      text-shadow: 0 0 10px rgba(220, 38, 38, 0.35);
     }
     .meta-row {
       display: flex;
@@ -245,6 +270,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <textarea id="inputText" placeholder="Dán văn bản tiếng Anh vào đây (không giới hạn ký tự, giữ xuống dòng và nhịp ngắt khi đọc)..."></textarea>
       <div id="formattedReader" class="reader-box" title="Bôi đen từ hoặc câu để xem IPA, nghĩa và nghe đọc"></div>
       <div id="viReading" class="vi-box"></div>
+      <div id="karaBox" class="kara-box"></div>
 
       <div class="meta-row">
         <span id="charCount">0 ký tự</span>
@@ -318,12 +344,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
     const cc = document.getElementById("charCount");
     const fontRange = document.getElementById("fontRange");
     const fontVal = document.getElementById("fontVal");
+    const player = document.getElementById("player");
     let currentSelectedText = "";
     let lastLookedUpText = "";
     let activeAudio = null;
     let currentVocabWords = [];
     let popupTimer = null;
     let lookupReqId = 0;
+    let karaTimings = [];
+    let karaEls = [];
+
+    const WORD_SPLIT = /([A-Za-z]+(?:'[A-Za-z]+)?)/;
 
     function escapeHtml(str) {
       return str
@@ -367,9 +398,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         if (isHeadingLine(line)) {
           htmlLines.push(`<div class="reader-heading">${escapeHtml(line)}</div>`);
         } else {
-          const html = line.split(/([A-Za-z]+)/).map(tok => {
+          const html = line.split(WORD_SPLIT).map((tok, i) => {
             const safe = escapeHtml(tok);
-            if (tok.length >= 4 && vocabSet.has(tok.toLowerCase())) {
+            if (i % 2 === 1 && tok.length >= 4 && vocabSet.has(tok.toLowerCase())) {
               return `<span class="vocab-mark">${safe}</span>`;
             }
             return safe;
@@ -396,8 +427,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const htmlLines = [];
       for (const line of cleaned.split("\n")) {
         if (!line.trim()) continue;
-        const html = line.split(/([A-Za-z]+)/).map(tok => {
+        const html = line.split(WORD_SPLIT).map((tok, i) => {
           const safe = escapeHtml(tok);
+          if (i % 2 === 0) return safe;
           const vi = viMap.get(tok.toLowerCase());
           if (tok.length >= 4 && vi && vi !== "—") {
             return `${safe} <span class="vi-read">(${escapeHtml(vi)})</span>`;
@@ -418,6 +450,47 @@ HTML_PAGE = r"""<!DOCTYPE html>
       renderViReading();
       box.style.display = "block";
     }
+
+    function renderKaraoke(rawText) {
+      const box = document.getElementById("karaBox");
+      const cleaned = normalizeTextKeepBreaks(rawText);
+      let idx = 0;
+      const htmlLines = [];
+      for (const line of cleaned.split("\n")) {
+        if (!line.trim()) continue;
+        const parts = line.split(WORD_SPLIT).map((tok, i) => {
+          if (i % 2 === 0) return escapeHtml(tok);
+          const el = `<span class="kw" data-i="${idx}">${escapeHtml(tok)}</span>`;
+          idx++;
+          return el;
+        }).join("");
+        const cls = isHeadingLine(line) ? "reader-heading" : "reader-line";
+        htmlLines.push(`<div class="${cls}">${parts}</div>`);
+      }
+      box.innerHTML = htmlLines.join("");
+      box.style.display = "block";
+      karaEls = Array.from(box.querySelectorAll(".kw"));
+    }
+
+    function updateKaraoke() {
+      if (!karaEls.length) return;
+      const t = player.currentTime * 1000;
+      let cur = -1;
+      while (cur + 1 < karaTimings.length && karaTimings[cur + 1][0] <= t) cur++;
+      for (let j = 0; j < karaEls.length; j++) {
+        karaEls[j].classList.toggle("done", j < cur);
+        karaEls[j].classList.toggle("cur", j === cur);
+      }
+    }
+
+    player.addEventListener("timeupdate", updateKaraoke);
+    player.addEventListener("seeked", updateKaraoke);
+    player.addEventListener("ended", () => {
+      karaEls.forEach(el => {
+        el.classList.add("done");
+        el.classList.remove("cur");
+      });
+    });
 
     function playAudioUrl(url) {
       if (activeAudio) {
@@ -660,14 +733,19 @@ HTML_PAGE = r"""<!DOCTYPE html>
         });
         const data = await res.json();
         if (data.error) throw new Error(data.error);
+
+        karaTimings = data.timings || [];
+        renderKaraoke(text);
+
         const wrap = document.getElementById("audioWrap");
-        const player = document.getElementById("player");
         const dl = document.getElementById("dlLink");
         player.src = data.url;
         dl.href = data.url;
         wrap.style.display = "flex";
         player.play();
-        st.textContent = "Sẵn sàng nghe & tải MP3.";
+        st.textContent = karaTimings.length
+          ? "Sẵn sàng nghe & tải MP3."
+          : "Sẵn sàng nghe (không có dữ liệu thời gian từng từ nên không tô sáng).";
       } catch (e) {
         st.textContent = "Lỗi TTS: " + e.message;
       } finally {
@@ -753,6 +831,9 @@ def ipa_to_vi(ipa_str: str) -> str:
 
     out = []
     for idx, (onset, v) in enumerate(groups):
+        # s + stop (st, sp, sk, stʃ): bỏ âm bật sau s, giữ s (question -> quét-sừn)
+        if len(onset) >= 2 and onset[0] == "s" and onset[1] in STOPS_AFTER_S:
+            onset = ["s"] + onset[2:]
         coda = trailing if idx == len(groups) - 1 else []
         vi_v = VI_VOWELS[v]
         if v == "ə" and coda and coda[-1] == "n":
@@ -864,16 +945,29 @@ def tts():
     chunks = split_chunks(paced_text, 2400)
 
     async def gen_all():
+        timings = []
+        base_ms = 0.0
         with open(filepath, "wb") as out_f:
             for c in chunks:
-                comm = edge_tts.Communicate(c, voice, rate=rate)
+                comm = edge_tts.Communicate(c, voice, rate=rate, boundary="WordBoundary")
+                chunk_end_ms = 0.0
                 async for chunk in comm.stream():
                     if chunk["type"] == "audio":
                         out_f.write(chunk["data"])
+                    elif chunk["type"] == "WordBoundary":
+                        word_text = chunk.get("text", "")
+                        if not re.match(r"[A-Za-z]", word_text):
+                            continue
+                        start = base_ms + chunk["offset"] / 10000
+                        end = start + chunk["duration"] / 10000
+                        timings.append([start, end])
+                        chunk_end_ms = max(chunk_end_ms, chunk["offset"] / 10000 + chunk["duration"] / 10000)
+                base_ms += chunk_end_ms + 250
+        return timings
 
     try:
-        asyncio.run(gen_all())
-        return jsonify({"url": f"/audio/{filename}"})
+        timings = asyncio.run(gen_all())
+        return jsonify({"url": f"/audio/{filename}", "timings": timings})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
