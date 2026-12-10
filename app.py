@@ -48,7 +48,7 @@ HTML_PAGE = """<!DOCTYPE html>
       padding: 18px;
       line-height: 1.65;
     }
-    .wrap { max-width: 1120px; margin: 0 auto; }
+    .wrap { max-width: 1100px; margin: 0 auto; }
     h1 { font-size: 21px; margin: 0 0 14px; }
     .card {
       background: #fff;
@@ -130,7 +130,6 @@ HTML_PAGE = """<!DOCTYPE html>
     select { background: #fff; color: #0f172a; }
     .btn-1 { background: #2563eb; color: #fff; border: none; }
     .btn-2 { background: #059669; color: #fff; border: none; }
-    .btn-vi { background: #7c3aed; color: #fff; border: none; }
     .btn-sub { background: #e2e8f0; color: #0f172a; border: none; }
     .btn-speaker {
       background: #ecfdf5;
@@ -158,21 +157,12 @@ HTML_PAGE = """<!DOCTYPE html>
       border-radius: 8px;
     }
     audio { flex: 1; }
-    .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; }
-    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
-    .card-header-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 10px;
-      flex-wrap: wrap;
-    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
     table { width: 100%; border-collapse: collapse; font-size: var(--font-size); }
     th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
     th { background: #f1f5f9; font-size: 14px; }
     .ipa { color: #2563eb; font-weight: 600; }
-    .vi-phon { color: #0f766e; font-weight: 700; font-style: italic; }
     .trans { white-space: pre-wrap; font-size: var(--font-size); line-height: 1.75; }
 
     /* Popup từ điển khi bôi đen */
@@ -186,8 +176,8 @@ HTML_PAGE = """<!DOCTYPE html>
       border-radius: 10px;
       box-shadow: 0 8px 24px rgba(15, 23, 42, 0.35);
       border: 1px solid #334155;
-      max-width: 400px;
-      min-width: 250px;
+      max-width: 390px;
+      min-width: 245px;
       font-size: 13.5px;
     }
     #selPopup .pop-actions {
@@ -212,7 +202,7 @@ HTML_PAGE = """<!DOCTYPE html>
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      max-width: 215px;
+      max-width: 210px;
     }
     #popResult { white-space: pre-wrap; line-height: 1.55; color: #f8fafc; }
   </style>
@@ -223,7 +213,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <div class="card">
       <textarea id="inputText" placeholder="Dán văn bản tiếng Anh vào đây (không giới hạn ký tự, giữ xuống dòng và nhịp ngắt khi đọc)..."></textarea>
-      <div id="formattedReader" class="reader-box" title="Bôi đen từ hoặc câu để tự động xem IPA, đọc kiểu chữ Việt và nghĩa"></div>
+      <div id="formattedReader" class="reader-box" title="Bôi đen từ hoặc câu để tự động xem IPA, nghĩa và nghe đọc"></div>
 
       <div class="meta-row">
         <span id="charCount">0 ký tự</span>
@@ -249,7 +239,7 @@ HTML_PAGE = """<!DOCTYPE html>
           <option value="+15%">Tốc độ: 1.15x</option>
         </select>
 
-        <button id="btn2" class="btn-2" onclick="runTTS()">2. Đọc tiếng Anh</button>
+        <button id="btn2" class="btn-2" onclick="runTTS()">2. Đọc đoạn văn</button>
         <span id="status" class="status"></span>
       </div>
 
@@ -262,25 +252,18 @@ HTML_PAGE = """<!DOCTYPE html>
     <div id="outGrid" class="grid" style="display:none;">
       <div class="card">
         <h3 style="margin-top:0;">Từ mới / Từ khó & Phiên âm</h3>
-        <div style="max-height:480px;overflow-y:auto;">
+        <div style="max-height:460px;overflow-y:auto;">
           <table>
             <thead>
-              <tr><th>Từ</th><th>IPA</th><th>Đọc chữ Việt</th><th>Nghĩa</th><th style="text-align:center;">Loa</th></tr>
+              <tr><th>Từ</th><th>IPA</th><th>Nghĩa</th><th style="text-align:center;">Loa</th></tr>
             </thead>
             <tbody id="vocabBody"></tbody>
           </table>
         </div>
       </div>
       <div class="card">
-        <div class="card-header-row">
-          <h3 style="margin:0;">Bản dịch tiếng Việt</h3>
-          <button id="btnViTTS" class="btn-vi" onclick="runVietnameseTTS()">🔊 Đọc tiếng Việt</button>
-        </div>
+        <h3 style="margin-top:0;">Bản dịch tiếng Việt</h3>
         <div id="transBox" class="trans"></div>
-        <div id="viAudioWrap" class="audio-wrap">
-          <audio id="viPlayer" controls></audio>
-          <a id="viDlLink" href="#" download="edge_tts_vietnamese.mp3" style="font-weight:600;color:#7c3aed;text-decoration:none;">Tải MP3 VN</a>
-        </div>
       </div>
     </div>
   </div>
@@ -291,7 +274,7 @@ HTML_PAGE = """<!DOCTYPE html>
       <span id="popSelLabel" class="pop-sel-label"></span>
       <button class="pop-cl" onmousedown="event.preventDefault()" onclick="hidePopup()">×</button>
     </div>
-    <div id="popResult">Đang tra IPA, đọc chữ Việt & nghĩa...</div>
+    <div id="popResult">Đang tra IPA & nghĩa...</div>
   </div>
 
   <script>
@@ -418,7 +401,7 @@ HTML_PAGE = """<!DOCTYPE html>
     async function autoLookupSelection(textToLookup) {
       const reqId = ++lookupReqId;
       const popRes = document.getElementById("popResult");
-      popRes.textContent = "Đang tra IPA, đọc chữ Việt & nghĩa...";
+      popRes.textContent = "Đang tra IPA & nghĩa...";
       try {
         const r = await fetch("/lookup_selection", {
           method: "POST",
@@ -427,11 +410,8 @@ HTML_PAGE = """<!DOCTYPE html>
         });
         const d = await r.json();
         if (reqId !== lookupReqId) return;
-        const lines = [];
-        if (d.ipa) lines.push(`IPA: ${d.ipa}`);
-        if (d.vi_phonetic) lines.push(`Đọc chữ Việt: ${d.vi_phonetic}`);
-        lines.push(`Nghĩa: ${d.translation || "(Không có kết quả)"}`);
-        popRes.textContent = lines.join("\\n");
+        const ipaLine = d.ipa ? `IPA: ${d.ipa}\\n` : "";
+        popRes.textContent = `${ipaLine}Nghĩa: ${d.translation || "(Không có kết quả)"}`;
       } catch (e) {
         if (reqId !== lookupReqId) return;
         popRes.textContent = "Lỗi: " + e;
@@ -453,14 +433,14 @@ HTML_PAGE = """<!DOCTYPE html>
       if (selObj && selObj.rangeCount > 0) {
         const rect = selObj.getRangeAt(0).getBoundingClientRect();
         if (rect && (rect.width > 0 || rect.height > 0)) {
-          leftPos = Math.min(window.innerWidth - 415, Math.max(12, rect.left));
-          topPos = Math.min(window.innerHeight - 190, Math.max(12, rect.bottom + 8));
+          leftPos = Math.min(window.innerWidth - 405, Math.max(12, rect.left));
+          topPos = Math.min(window.innerHeight - 170, Math.max(12, rect.bottom + 8));
           popup.style.left = leftPos + "px";
           popup.style.top = topPos + "px";
         }
       } else if (typeof clientX === "number" && typeof clientY === "number") {
-        leftPos = Math.min(window.innerWidth - 415, Math.max(12, clientX));
-        topPos = Math.min(window.innerHeight - 190, Math.max(12, clientY + 12));
+        leftPos = Math.min(window.innerWidth - 405, Math.max(12, clientX));
+        topPos = Math.min(window.innerHeight - 170, Math.max(12, clientY + 12));
         popup.style.left = leftPos + "px";
         popup.style.top = topPos + "px";
       }
@@ -577,7 +557,6 @@ HTML_PAGE = """<!DOCTYPE html>
             <tr>
               <td><b>${item.word}</b></td>
               <td><span class="ipa">${item.ipa}</span></td>
-              <td><span class="vi-phon">${item.vi_phonetic || "—"}</span></td>
               <td>${item.meaning}</td>
               <td style="text-align:center;">
                 <button class="btn-speaker" title="Nghe phát âm ${item.word}" onclick="speakWord('${safeWord}', this)">🔊</button>
@@ -600,7 +579,7 @@ HTML_PAGE = """<!DOCTYPE html>
       const btn = document.getElementById("btn2");
       const st = document.getElementById("status");
       btn.disabled = true;
-      st.textContent = "Đang tạo giọng đọc tiếng Anh...";
+      st.textContent = "Đang tạo giọng đọc (giữ nhịp ngắt nghỉ)...";
       try {
         const res = await fetch("/tts", {
           method: "POST",
@@ -620,43 +599,9 @@ HTML_PAGE = """<!DOCTYPE html>
         dl.href = data.url;
         wrap.style.display = "flex";
         player.play();
-        st.textContent = "Sẵn sàng nghe & tải MP3 tiếng Anh.";
+        st.textContent = "Sẵn sàng nghe & tải MP3.";
       } catch (e) {
         st.textContent = "Lỗi TTS: " + e.message;
-      } finally {
-        btn.disabled = false;
-      }
-    }
-
-    async function runVietnameseTTS() {
-      const viText = (document.getElementById("transBox").textContent || "").trim();
-      if (!viText) return alert("Chưa có bản dịch tiếng Việt để đọc.");
-      const btn = document.getElementById("btnViTTS");
-      const st = document.getElementById("status");
-      btn.disabled = true;
-      st.textContent = "Đang tạo giọng đọc tiếng Việt...";
-      try {
-        const res = await fetch("/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: viText,
-            voice: "vi-VN-HoaiMyNeural",
-            rate: document.getElementById("rateSelect").value
-          })
-        });
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
-        const wrap = document.getElementById("viAudioWrap");
-        const player = document.getElementById("viPlayer");
-        const dl = document.getElementById("viDlLink");
-        player.src = data.url;
-        dl.href = data.url;
-        wrap.style.display = "flex";
-        player.play();
-        st.textContent = "Sẵn sàng nghe & tải MP3 tiếng Việt.";
-      } catch (e) {
-        st.textContent = "Lỗi đọc tiếng Việt: " + e.message;
       } finally {
         btn.disabled = false;
       }
@@ -709,69 +654,6 @@ def get_fast_ipa(word: str) -> str:
     return "/—/"
 
 
-def ipa_to_vietnamese_phonetic(ipa_str: str) -> str:
-    if not ipa_str or ipa_str == "/—/":
-        return "—"
-    s = ipa_str.strip("/").lower()
-    s = s.replace("ˈ", "").replace("ˌ", "").replace("ː", "").replace(".", "-")
-
-    # Cụm nguyên âm / phụ âm đặc trưng trước
-    replacements = [
-        ("eɪ", "ây"),
-        ("aɪ", "ai"),
-        ("ɔɪ", "oi"),
-        ("aʊ", "ao"),
-        ("oʊ", "âu"),
-        ("əʊ", "âu"),
-        ("ɪə", "ia"),
-        ("eə", "e-a"),
-        ("ʊə", "ua"),
-        ("tʃ", "ch"),
-        ("dʒ", "dờ"),
-        ("ʃ", "sờ"),
-        ("ʒ", "dờ"),
-        ("θ", "thờ"),
-        ("ð", "đờ"),
-        ("ŋ", "ng"),
-        ("æ", "e"),
-        ("ɑ", "a"),
-        ("ɒ", "o"),
-        ("ɔ", "o"),
-        ("ə", "ơ"),
-        ("ɜ", "ơ"),
-        ("ʌ", "ă"),
-        ("ɪ", "i"),
-        ("i", "i"),
-        ("ʊ", "u"),
-        ("u", "u"),
-        ("ɛ", "e"),
-        ("e", "ê"),
-        ("j", "di"),
-        ("w", "u"),
-        ("r", "r"),
-        ("l", "l"),
-        ("m", "m"),
-        ("n", "n"),
-        ("p", "p"),
-        ("b", "b"),
-        ("t", "t"),
-        ("d", "đ"),
-        ("k", "c"),
-        ("g", "g"),
-        ("f", "ph"),
-        ("v", "v"),
-        ("s", "x"),
-        ("z", "d"),
-        ("h", "h"),
-    ]
-    for k, v in replacements:
-        s = s.replace(k, v)
-
-    s = re.sub(r"[^a-zàáạảãâấầậẩẫăắằặẳẵèéẹẻẽêếềệểễìíịỉĩòóọỏõôốồộổỗơớờợởỡùúụủũưứừựửữỳýỵỷỹđ\-\s]", "", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s or "—"
-
-
 def translate_safe(text: str) -> str:
     translator = GoogleTranslator(source="en", target="vi")
     parts = []
@@ -792,25 +674,19 @@ def index():
 def lookup_selection():
     snippet = (request.json or {}).get("text", "").strip()
     if not snippet:
-        return jsonify({"ipa": "", "vi_phonetic": "", "translation": ""})
+        return jsonify({"ipa": "", "translation": ""})
 
     words = re.findall(r"[a-zA-Z]+(?:'[a-zA-Z]+)?", snippet)
     ipa_text = ""
-    vi_phonetic = ""
     if len(words) == 1:
         ipa_text = get_fast_ipa(words[0].lower())
-        vi_phonetic = ipa_to_vietnamese_phonetic(ipa_text)
-    elif 1 < len(words) <= 5:
+    elif 1 < len(words) <= 4:
         ipa_list = [get_fast_ipa(w.lower()) for w in words]
-        vi_list = [ipa_to_vietnamese_phonetic(x) for x in ipa_list]
         if any(x != "/—/" for x in ipa_list):
             ipa_text = " ".join(ipa_list)
-        if any(y != "—" for y in vi_list):
-            vi_phonetic = " · ".join(vi_list)
 
     return jsonify({
         "ipa": ipa_text,
-        "vi_phonetic": vi_phonetic,
         "translation": translate_safe(snippet)
     })
 
@@ -837,11 +713,9 @@ def analyze():
     vocab = []
     for idx, w in enumerate(words):
         meaning = raw_meanings[idx].strip() if idx < len(raw_meanings) and raw_meanings[idx].strip() else "—"
-        ipa_val = get_fast_ipa(w)
         vocab.append({
             "word": w,
-            "ipa": ipa_val,
-            "vi_phonetic": ipa_to_vietnamese_phonetic(ipa_val),
+            "ipa": get_fast_ipa(w),
             "meaning": meaning
         })
 
