@@ -1,10 +1,10 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import threading
 import uuid
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor
 from deep_translator import GoogleTranslator
 import edge_tts
 import eng_to_ipa as ipa
@@ -108,6 +108,15 @@ HTML_PAGE = """<!DOCTYPE html>
     .btn-1 { background: #2563eb; color: #fff; border: none; }
     .btn-2 { background: #059669; color: #fff; border: none; }
     .btn-sub { background: #e2e8f0; color: #0f172a; border: none; }
+    .btn-word {
+      background: #10b981;
+      color: #fff;
+      border: none;
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .status { font-size: 13px; color: #475569; margin-left: auto; }
     .audio-wrap {
@@ -209,7 +218,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <div style="max-height:460px;overflow-y:auto;">
           <table>
             <thead>
-              <tr><th>Từ</th><th>IPA</th><th>Nghĩa</th></tr>
+              <tr><th>Từ</th><th>IPA</th><th>Nghĩa</th><th>Nghe</th></tr>
             </thead>
             <tbody id="vocabBody"></tbody>
           </table>
@@ -343,6 +352,37 @@ HTML_PAGE = """<!DOCTYPE html>
       }
     }
 
+    async function speakWord(word, btn) {
+      if (!word) return;
+      const oldLabel = btn ? btn.textContent : "Đọc";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "...";
+      }
+      try {
+        const r = await fetch("/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: word,
+            voice: document.getElementById("voiceSelect").value,
+            rate: document.getElementById("rateSelect").value
+          })
+        });
+        const d = await r.json();
+        if (d.error) throw new Error(d.error);
+        const audio = new Audio(d.url);
+        audio.play();
+      } catch (e) {
+        alert("Lỗi đọc từ: " + e.message);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = oldLabel;
+        }
+      }
+    }
+
     async function runAnalyze() {
       const text = normalizeTextKeepBreaks(ta.value);
       if (!text) return alert("Vui lòng nhập đoạn văn tiếng Anh.");
@@ -367,7 +407,15 @@ HTML_PAGE = """<!DOCTYPE html>
         const tbody = document.getElementById("vocabBody");
         tbody.innerHTML = "";
         (data.vocab || []).forEach(item => {
-          tbody.innerHTML += `<tr><td><b>${item.word}</b></td><td><span class="ipa">${item.ipa}</span></td><td>${item.meaning}</td></tr>`;
+          const safeWord = item.word.replace(/'/g, "\\'");
+          tbody.innerHTML += `
+            <tr>
+              <td><b>${item.word}</b></td>
+              <td><span class="ipa">${item.ipa}</span></td>
+              <td>${item.meaning}</td>
+              <td><button class="btn-word" onclick="speakWord('${safeWord}', this)">Đọc</button></td>
+            </tr>
+          `;
         });
         document.getElementById("outGrid").style.display = "grid";
         st.textContent = `Hoàn tất (${(data.vocab || []).length} từ).`;
