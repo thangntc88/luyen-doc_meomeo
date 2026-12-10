@@ -60,7 +60,7 @@ HTML_PAGE = """<!DOCTYPE html>
     }
     textarea {
       width: 100%;
-      height: 180px;
+      height: 170px;
       padding: 12px;
       border: 1px solid #cbd5e1;
       border-radius: 8px;
@@ -72,13 +72,32 @@ HTML_PAGE = """<!DOCTYPE html>
     .reader-box {
       display: none;
       margin-top: 12px;
-      padding: 14px;
+      padding: 16px;
       background: #f8fafc;
       border: 1px solid #cbd5e1;
       border-radius: 8px;
       font-size: var(--font-size);
       line-height: 1.85;
-      white-space: pre-wrap;
+    }
+    .reader-line {
+      margin: 0 0 10px 0;
+    }
+    .reader-line:last-child {
+      margin-bottom: 0;
+    }
+    .reader-heading {
+      font-weight: 800;
+      color: #0f172a;
+      font-size: calc(var(--font-size) + 2px);
+      margin-top: 14px;
+      margin-bottom: 6px;
+    }
+    .vocab-mark {
+      font-weight: 700;
+      color: #1d4ed8;
+      background: #eff6ff;
+      padding: 1px 4px;
+      border-radius: 4px;
     }
     .meta-row {
       display: flex;
@@ -255,6 +274,62 @@ HTML_PAGE = """<!DOCTYPE html>
     const fontVal = document.getElementById("fontVal");
     let currentSelectedText = "";
     let activeAudio = null;
+    let currentVocabWords = [];
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function escapeRegExp(str) {
+      return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+
+    function isHeadingLine(line) {
+      const t = line.trim();
+      if (!t) return false;
+      if (/^(part|section|unit|chapter|question)\s+\d+/i.test(t)) return true;
+      if (/^for the follow-up questions:?$/i.test(t)) return true;
+      const wordCount = t.split(/\s+/).length;
+      if (wordCount <= 9 && !/[.!?]$/.test(t) && !/,$/.test(t)) return true;
+      return false;
+    }
+
+    function renderFormattedReader(rawText, vocabList = currentVocabWords) {
+      const cleaned = normalizeTextKeepBreaks(rawText);
+      if (!cleaned) {
+        reader.innerHTML = "";
+        return;
+      }
+
+      const vocabSet = new Set((vocabList || []).map(v => (v.word || "").toLowerCase()).filter(Boolean));
+      const vocabPattern = vocabSet.size > 0
+        ? new RegExp(`\\b(${Array.from(vocabSet).map(escapeRegExp).join("|")})\\b`, "gi")
+        : null;
+
+      const lines = cleaned.split("\\n");
+      const htmlLines = [];
+
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const heading = isHeadingLine(line);
+        let safe = escapeHtml(line);
+
+        if (heading) {
+          htmlLines.push(`<div class="reader-heading">${safe}</div>`);
+        } else {
+          if (vocabPattern) {
+            safe = safe.replace(vocabPattern, match => `<span class="vocab-mark">${match}</span>`);
+          }
+          htmlLines.push(`<p class="reader-line">${safe}</p>`);
+        }
+      }
+
+      reader.innerHTML = htmlLines.join("");
+    }
 
     function playAudioUrl(url) {
       if (activeAudio) {
@@ -279,7 +354,7 @@ HTML_PAGE = """<!DOCTYPE html>
     ta.addEventListener("input", () => {
       cc.textContent = ta.value.length.toLocaleString() + " ký tự";
       if (reader.style.display === "block") {
-        reader.textContent = normalizeTextKeepBreaks(ta.value);
+        renderFormattedReader(ta.value);
       }
     });
 
@@ -287,7 +362,7 @@ HTML_PAGE = """<!DOCTYPE html>
       setTimeout(() => {
         const cleaned = normalizeTextKeepBreaks(ta.value);
         ta.value = cleaned;
-        reader.textContent = cleaned;
+        renderFormattedReader(cleaned);
         reader.style.display = "block";
         cc.textContent = ta.value.length.toLocaleString() + " ký tự";
       }, 10);
@@ -304,7 +379,7 @@ HTML_PAGE = """<!DOCTYPE html>
       if (reader.style.display === "block") {
         reader.style.display = "none";
       } else {
-        reader.textContent = cleaned || "(Chưa có nội dung)";
+        renderFormattedReader(cleaned);
         reader.style.display = "block";
       }
     }
@@ -404,8 +479,8 @@ HTML_PAGE = """<!DOCTYPE html>
       const text = normalizeTextKeepBreaks(ta.value);
       if (!text) return alert("Vui lòng nhập đoạn văn tiếng Anh.");
       ta.value = text;
-      reader.textContent = text;
       reader.style.display = "block";
+      renderFormattedReader(text);
 
       const btn = document.getElementById("btn1");
       const st = document.getElementById("status");
@@ -420,10 +495,13 @@ HTML_PAGE = """<!DOCTYPE html>
         const data = await res.json();
         if (data.error) throw new Error(data.error);
 
+        currentVocabWords = data.vocab || [];
+        renderFormattedReader(text, currentVocabWords);
+
         document.getElementById("transBox").textContent = data.translation || "";
         const tbody = document.getElementById("vocabBody");
         tbody.innerHTML = "";
-        (data.vocab || []).forEach(item => {
+        currentVocabWords.forEach(item => {
           const safeWord = item.word.replace(/'/g, "\\'");
           tbody.innerHTML += `
             <tr>
@@ -437,7 +515,7 @@ HTML_PAGE = """<!DOCTYPE html>
           `;
         });
         document.getElementById("outGrid").style.display = "grid";
-        st.textContent = `Hoàn tất (${(data.vocab || []).length} từ).`;
+        st.textContent = `Hoàn tất (${currentVocabWords.length} từ).`;
       } catch (e) {
         st.textContent = "Lỗi: " + e.message;
       } finally {
