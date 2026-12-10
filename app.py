@@ -4,11 +4,11 @@ import re
 import threading
 import uuid
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from deep_translator import GoogleTranslator
 import edge_tts
 import eng_to_ipa as ipa
 from flask import Flask, jsonify, render_template_string, request, send_file
-import requests
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -26,7 +26,8 @@ COMMON_WORDS = {
     "only", "come", "its", "over", "think", "also", "back", "after", "use", "two",
     "how", "our", "work", "first", "well", "way", "even", "new", "want", "because",
     "any", "these", "give", "day", "most", "us", "is", "are", "was", "were", "been",
-    "has", "had", "did", "does", "am", "very", "more", "much", "many", "such", "may"
+    "has", "had", "did", "does", "am", "very", "more", "much", "many", "such", "may",
+    "which", "where", "while", "should", "before"
 }
 
 HTML_PAGE = """<!DOCTYPE html>
@@ -36,37 +37,54 @@ HTML_PAGE = """<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Edge-TTS Reader & Phiên Âm</title>
   <style>
+    :root {
+      --font-size: 17px;
+    }
     body {
       font-family: "Segoe UI", Arial, sans-serif;
       background: #f8fafc;
       color: #0f172a;
       margin: 0;
-      padding: 20px;
-      line-height: 1.6;
+      padding: 18px;
+      line-height: 1.65;
     }
-    .wrap { max-width: 1020px; margin: 0 auto; }
-    h1 { font-size: 22px; margin: 0 0 14px; }
+    .wrap { max-width: 1080px; margin: 0 auto; }
+    h1 { font-size: 21px; margin: 0 0 14px; }
     .card {
       background: #fff;
       border: 1px solid #e2e8f0;
       border-radius: 12px;
-      padding: 18px;
-      margin-bottom: 18px;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
     }
     textarea {
       width: 100%;
-      height: 220px;
+      height: 180px;
       padding: 12px;
       border: 1px solid #cbd5e1;
       border-radius: 8px;
-      font-size: 15px;
+      font-size: var(--font-size);
+      line-height: 1.7;
       box-sizing: border-box;
       resize: vertical;
+    }
+    .reader-box {
+      display: none;
+      margin-top: 12px;
+      padding: 14px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: var(--font-size);
+      line-height: 1.85;
+      white-space: pre-wrap;
     }
     .meta-row {
       display: flex;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
       font-size: 13px;
       color: #64748b;
       margin-top: 6px;
@@ -78,8 +96,8 @@ HTML_PAGE = """<!DOCTYPE html>
       margin-top: 12px;
       align-items: center;
     }
-    button, select {
-      padding: 9px 14px;
+    button, select, input[type="range"] {
+      padding: 8px 12px;
       border-radius: 8px;
       font-size: 14px;
       font-weight: 600;
@@ -89,40 +107,79 @@ HTML_PAGE = """<!DOCTYPE html>
     select { background: #fff; color: #0f172a; }
     .btn-1 { background: #2563eb; color: #fff; border: none; }
     .btn-2 { background: #059669; color: #fff; border: none; }
+    .btn-sub { background: #e2e8f0; color: #0f172a; border: none; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .status { font-size: 13px; color: #475569; margin-left: auto; }
     .audio-wrap {
       display: none;
       align-items: center;
       gap: 12px;
-      margin-top: 14px;
-      padding: 12px;
+      margin-top: 12px;
+      padding: 10px 12px;
       background: #f1f5f9;
       border-radius: 8px;
     }
     audio { flex: 1; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; font-size: 14px; }
-    th { background: #f1f5f9; }
+    table { width: 100%; border-collapse: collapse; font-size: var(--font-size); }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    th { background: #f1f5f9; font-size: 14px; }
     .ipa { color: #2563eb; font-weight: 600; }
-    .trans { white-space: pre-line; font-size: 15px; }
+    .trans { white-space: pre-wrap; font-size: var(--font-size); line-height: 1.75; }
+
+    /* Popup từ điển khi bôi đen */
+    #selPopup {
+      position: fixed;
+      display: none;
+      z-index: 9999;
+      background: #0f172a;
+      color: #fff;
+      padding: 10px 12px;
+      border-radius: 10px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.25);
+      max-width: 360px;
+      min-width: 220px;
+      font-size: 13.5px;
+    }
+    #selPopup .pop-actions {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+      align-items: center;
+    }
+    #selPopup button {
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+    }
+    .pop-tr { background: #3b82f6; color: #fff; }
+    .pop-sp { background: #10b981; color: #fff; }
+    .pop-cl { background: #475569; color: #fff; margin-left: auto; }
+    #popResult { white-space: pre-wrap; line-height: 1.5; color: #f1f5f9; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <h1>Edge-TTS Reader: Đọc Giọng Nữ US/UK, Phiên Âm & Dịch</h1>
+    <h1>Edge-TTS Reader: Luyện Đọc, Phiên Âm & Dịch</h1>
 
     <div class="card">
-      <textarea id="inputText" placeholder="Nhập hoặc dán đoạn văn tiếng Anh không giới hạn độ dài..."></textarea>
+      <textarea id="inputText" placeholder="Dán văn bản tiếng Anh vào đây (không giới hạn ký tự, giữ xuống dòng và nhịp ngắt khi đọc)..."></textarea>
+      <div id="formattedReader" class="reader-box" title="Bôi đen từ hoặc câu để xem IPA, dịch và nghe đọc"></div>
+
       <div class="meta-row">
-        <span>Không giới hạn ký tự (tự chia đoạn khi dịch/đọc dài)</span>
         <span id="charCount">0 ký tự</span>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+          Cỡ chữ: <strong id="fontVal">17px</strong>
+          <input id="fontRange" type="range" min="14" max="28" value="17" style="padding:0;width:95px;" />
+        </label>
       </div>
 
       <div class="controls">
         <button id="btn1" class="btn-1" onclick="runAnalyze()">1. Phiên âm từ khó & Dịch</button>
+        <button class="btn-sub" onclick="toggleReaderView()">Xem / Ẩn vùng bôi đen</button>
 
         <select id="voiceSelect">
           <option value="en-US-AriaNeural">US - Nữ (AriaNeural)</option>
@@ -136,7 +193,7 @@ HTML_PAGE = """<!DOCTYPE html>
           <option value="+15%">Tốc độ: 1.15x</option>
         </select>
 
-        <button id="btn2" class="btn-2" onclick="runTTS()">2. Đọc đoạn văn (Edge-TTS)</button>
+        <button id="btn2" class="btn-2" onclick="runTTS()">2. Đọc đoạn văn</button>
         <span id="status" class="status"></span>
       </div>
 
@@ -149,7 +206,7 @@ HTML_PAGE = """<!DOCTYPE html>
     <div id="outGrid" class="grid" style="display:none;">
       <div class="card">
         <h3 style="margin-top:0;">Từ mới / Từ khó & Phiên âm</h3>
-        <div style="max-height:440px;overflow-y:auto;">
+        <div style="max-height:460px;overflow-y:auto;">
           <table>
             <thead>
               <tr><th>Từ</th><th>IPA</th><th>Nghĩa</th></tr>
@@ -165,16 +222,134 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
   </div>
 
+  <div id="selPopup">
+    <div class="pop-actions">
+      <button class="pop-tr" onclick="lookupSelection()">IPA & Dịch</button>
+      <button class="pop-sp" onclick="speakSelection()">Đọc</button>
+      <button class="pop-cl" onclick="hidePopup()">×</button>
+    </div>
+    <div id="popResult">Bấm "IPA & Dịch" hoặc "Đọc" cho phần đã chọn.</div>
+  </div>
+
   <script>
     const ta = document.getElementById("inputText");
+    const reader = document.getElementById("formattedReader");
     const cc = document.getElementById("charCount");
+    const fontRange = document.getElementById("fontRange");
+    const fontVal = document.getElementById("fontVal");
+    let currentSelectedText = "";
+
+    function normalizeTextKeepBreaks(raw) {
+      return raw
+        .replace(/\\r\\n/g, "\\n")
+        .replace(/\\r/g, "\\n")
+        .replace(/[ \\t]+/g, " ")
+        .replace(/\\n{3,}/g, "\\n\\n")
+        .trim();
+    }
+
     ta.addEventListener("input", () => {
       cc.textContent = ta.value.length.toLocaleString() + " ký tự";
+      if (reader.style.display === "block") {
+        reader.textContent = normalizeTextKeepBreaks(ta.value);
+      }
     });
 
+    ta.addEventListener("paste", () => {
+      setTimeout(() => {
+        const cleaned = normalizeTextKeepBreaks(ta.value);
+        ta.value = cleaned;
+        reader.textContent = cleaned;
+        reader.style.display = "block";
+        cc.textContent = ta.value.length.toLocaleString() + " ký tự";
+      }, 10);
+    });
+
+    fontRange.addEventListener("input", () => {
+      const sz = fontRange.value + "px";
+      document.documentElement.style.setProperty("--font-size", sz);
+      fontVal.textContent = sz;
+    });
+
+    function toggleReaderView() {
+      const cleaned = normalizeTextKeepBreaks(ta.value);
+      if (reader.style.display === "block") {
+        reader.style.display = "none";
+      } else {
+        reader.textContent = cleaned || "(Chưa có nội dung)";
+        reader.style.display = "block";
+      }
+    }
+
+    document.addEventListener("mouseup", (e) => {
+      const popup = document.getElementById("selPopup");
+      if (popup.contains(e.target)) return;
+      const sel = window.getSelection().toString().trim();
+      if (sel && sel.length > 0 && sel.length <= 800) {
+        currentSelectedText = sel;
+        const preview = sel.length > 60 ? sel.slice(0, 60) + "..." : sel;
+        document.getElementById("popResult").textContent = `Đã chọn: "${preview}"`;
+        popup.style.display = "block";
+        const x = Math.min(window.innerWidth - 375, Math.max(12, e.pageX));
+        const y = Math.min(window.innerHeight - 150, Math.max(12, e.pageY - window.scrollY + 12));
+        popup.style.left = x + "px";
+        popup.style.top = y + "px";
+      }
+    });
+
+    function hidePopup() {
+      document.getElementById("selPopup").style.display = "none";
+    }
+
+    async function lookupSelection() {
+      if (!currentSelectedText) return;
+      const popRes = document.getElementById("popResult");
+      popRes.textContent = "Đang tra IPA & dịch...";
+      try {
+        const r = await fetch("/lookup_selection", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: currentSelectedText })
+        });
+        const d = await r.json();
+        const ipaLine = d.ipa ? `IPA: ${d.ipa}\\n` : "";
+        popRes.textContent = `${ipaLine}Nghĩa: ${d.translation || "(Không có kết quả)"}`;
+      } catch (e) {
+        popRes.textContent = "Lỗi: " + e;
+      }
+    }
+
+    async function speakSelection() {
+      if (!currentSelectedText) return;
+      const popRes = document.getElementById("popResult");
+      popRes.textContent = "Đang tạo giọng đọc...";
+      try {
+        const r = await fetch("/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: currentSelectedText,
+            voice: document.getElementById("voiceSelect").value,
+            rate: document.getElementById("rateSelect").value
+          })
+        });
+        const d = await r.json();
+        if (d.error) throw new Error(d.error);
+        const audio = new Audio(d.url);
+        audio.play();
+        popRes.textContent = "Đang đọc phần bôi đen...";
+      } catch (e) {
+        popRes.textContent = "Lỗi đọc: " + e.message;
+      }
+    }
+
     async function runAnalyze() {
-      const text = ta.value.trim();
+      const text = normalizeTextKeepBreaks(ta.value);
       if (!text) return alert("Vui lòng nhập đoạn văn tiếng Anh.");
+      ta.value = text;
+      reader.textContent = text;
+      reader.style.display = "block";
+
       const btn = document.getElementById("btn1");
       const st = document.getElementById("status");
       btn.disabled = true;
@@ -186,28 +361,30 @@ HTML_PAGE = """<!DOCTYPE html>
           body: JSON.stringify({ text })
         });
         const data = await res.json();
-        document.getElementById("transBox").textContent = data.translation;
+        if (data.error) throw new Error(data.error);
+
+        document.getElementById("transBox").textContent = data.translation || "";
         const tbody = document.getElementById("vocabBody");
         tbody.innerHTML = "";
-        data.vocab.forEach(item => {
+        (data.vocab || []).forEach(item => {
           tbody.innerHTML += `<tr><td><b>${item.word}</b></td><td><span class="ipa">${item.ipa}</span></td><td>${item.meaning}</td></tr>`;
         });
         document.getElementById("outGrid").style.display = "grid";
-        st.textContent = `Hoàn tất (${data.vocab.length} từ).`;
+        st.textContent = `Hoàn tất (${(data.vocab || []).length} từ).`;
       } catch (e) {
-        st.textContent = "Lỗi: " + e;
+        st.textContent = "Lỗi: " + e.message;
       } finally {
         btn.disabled = false;
       }
     }
 
     async function runTTS() {
-      const text = ta.value.trim();
+      const text = normalizeTextKeepBreaks(ta.value);
       if (!text) return alert("Vui lòng nhập đoạn văn tiếng Anh.");
       const btn = document.getElementById("btn2");
       const st = document.getElementById("status");
       btn.disabled = true;
-      st.textContent = "Đang tạo file MP3 bằng Edge-TTS...";
+      st.textContent = "Đang tạo giọng đọc (giữ nhịp ngắt nghỉ)...";
       try {
         const res = await fetch("/tts", {
           method: "POST",
@@ -240,11 +417,17 @@ HTML_PAGE = """<!DOCTYPE html>
 """
 
 
-def split_chunks(text, max_len=2500):
+def add_pauses_for_tts(text: str) -> str:
+    text = re.sub(r"\n+", "\n\n", text.strip())
+    text = re.sub(r"([.!?])\s+", r"\1  ", text)
+    text = re.sub(r"([,;:])\s+", r"\1 ", text)
+    return text
+
+
+def split_chunks(text: str, max_len: int = 2400):
     if len(text) <= max_len:
         return [text]
-    chunks = []
-    cur = ""
+    chunks, cur = [], ""
     for line in text.splitlines(keepends=True):
         if len(cur) + len(line) > max_len and cur:
             chunks.append(cur)
@@ -253,30 +436,38 @@ def split_chunks(text, max_len=2500):
             cur += line
     if cur:
         chunks.append(cur)
-    final_chunks = []
+    out = []
     for c in chunks:
         while len(c) > max_len:
             cut = c.rfind(" ", 0, max_len)
             if cut == -1:
                 cut = max_len
-            final_chunks.append(c[:cut])
+            out.append(c[:cut])
             c = c[cut:].lstrip()
         if c:
-            final_chunks.append(c)
-    return final_chunks
+            out.append(c)
+    return out
 
 
-def get_word_ipa(word):
+def get_fast_ipa(word: str) -> str:
     try:
-        r = requests.get(f"https://api.dictionaryapi.dev/api/v2/entries/en/{word}", timeout=2)
-        if r.status_code == 200:
-            for p in r.json()[0].get("phonetics", []):
-                if p.get("text"):
-                    return p["text"]
+        conv = ipa.convert(word)
+        if conv and "*" not in conv:
+            return f"/{conv}/"
     except Exception:
         pass
-    c = ipa.convert(word)
-    return f"/{c}/" if c and "*" not in c else "/—/"
+    return "/—/"
+
+
+def translate_safe(text: str) -> str:
+    translator = GoogleTranslator(source="en", target="vi")
+    parts = []
+    for chunk in split_chunks(text, 2000):
+        try:
+            parts.append(translator.translate(chunk) or "")
+        except Exception:
+            parts.append(chunk)
+    return "\n".join(parts)
 
 
 @app.route("/")
@@ -284,37 +475,54 @@ def index():
     return render_template_string(HTML_PAGE)
 
 
+@app.route("/lookup_selection", methods=["POST"])
+def lookup_selection():
+    snippet = (request.json or {}).get("text", "").strip()
+    if not snippet:
+        return jsonify({"ipa": "", "translation": ""})
+
+    words = re.findall(r"[a-zA-Z]+(?:'[a-zA-Z]+)?", snippet)
+    ipa_text = ""
+    if len(words) == 1:
+        ipa_text = get_fast_ipa(words[0].lower())
+    elif 1 < len(words) <= 4:
+        ipa_list = [get_fast_ipa(w.lower()) for w in words]
+        if any(x != "/—/" for x in ipa_list):
+            ipa_text = " ".join(ipa_list)
+
+    return jsonify({
+        "ipa": ipa_text,
+        "translation": translate_safe(snippet)
+    })
+
+
 @app.route("/analyze", methods=["POST"])
 def analyze():
     text = (request.json or {}).get("text", "")
-    gt = GoogleTranslator(source="en", target="vi")
-    try:
-        parts = [gt.translate(c) for c in split_chunks(text, 2200)]
-        translation = "\n".join(parts)
-    except Exception as e:
-        translation = f"Lỗi dịch: {e}"
+    if not text.strip():
+        return jsonify({"translation": "", "vocab": []})
 
-    words = []
-    seen = set()
-    for w in re.findall(r"\b[a-zA-Z]{5,}\b", text.lower()):
+    words, seen = [], set()
+    for w in re.findall(r"\b[a-zA-Z]{4,}\b", text.lower()):
         if w not in COMMON_WORDS and w not in seen:
             seen.add(w)
             words.append(w)
+    words = words[:50]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_trans = pool.submit(translate_safe, text)
+        fut_meanings = pool.submit(translate_safe, "\n".join(words)) if words else None
+        translation = fut_trans.result()
+        raw_meanings = fut_meanings.result().split("\n") if fut_meanings else []
 
     vocab = []
-    if words:
-        try:
-            meanings = []
-            for i in range(0, len(words), 40):
-                batch = words[i:i+40]
-                t_block = gt.translate("\n".join(batch))
-                meanings.extend(t_block.split("\n"))
-        except Exception:
-            meanings = ["—"] * len(words)
-
-        for idx, w in enumerate(words):
-            m = meanings[idx].strip() if idx < len(meanings) else "—"
-            vocab.append({"word": w, "ipa": get_word_ipa(w), "meaning": m})
+    for idx, w in enumerate(words):
+        meaning = raw_meanings[idx].strip() if idx < len(raw_meanings) and raw_meanings[idx].strip() else "—"
+        vocab.append({
+            "word": w,
+            "ipa": get_fast_ipa(w),
+            "meaning": meaning
+        })
 
     return jsonify({"translation": translation, "vocab": vocab})
 
@@ -322,9 +530,12 @@ def analyze():
 @app.route("/tts", methods=["POST"])
 def tts():
     data = request.json or {}
-    text = data.get("text", "")
+    text = (data.get("text") or "").strip()
     voice = data.get("voice", "en-US-AriaNeural")
     rate = data.get("rate", "-10%")
+
+    if not text:
+        return jsonify({"error": "Nội dung trống"}), 400
 
     for f in os.listdir(AUDIO_DIR):
         try:
@@ -334,7 +545,8 @@ def tts():
 
     filename = f"{uuid.uuid4().hex}.mp3"
     filepath = os.path.join(AUDIO_DIR, filename)
-    chunks = split_chunks(text, 2500)
+    paced_text = add_pauses_for_tts(text)
+    chunks = split_chunks(paced_text, 2400)
 
     async def gen_all():
         with open(filepath, "wb") as out_f:
@@ -353,10 +565,11 @@ def tts():
 
 @app.route("/audio/<filename>")
 def audio(filename):
-    return send_file(os.path.join(AUDIO_DIR, filename), mimetype="audio/mpeg")
+    safe_name = os.path.basename(filename)
+    return send_file(os.path.join(AUDIO_DIR, safe_name), mimetype="audio/mpeg")
 
 
 if __name__ == "__main__":
-    print("Dang chay Edge-TTS App tai http://127.0.0.1:5050")
-    threading.Timer(1.2, lambda: webbrowser.open("http://127.0.0.1:5050")).start()
-    app.run(host="0.0.0.0", port=5050, debug=False)
+    print("Dang chay tai http://127.0.0.1:5050")
+    threading.Timer(1.0, lambda: webbrowser.open("http://127.0.0.1:5050")).start()
+    app.run(host="127.0.0.1", port=5050, debug=False, threaded=True)
