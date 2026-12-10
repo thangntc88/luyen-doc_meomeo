@@ -108,14 +108,21 @@ HTML_PAGE = """<!DOCTYPE html>
     .btn-1 { background: #2563eb; color: #fff; border: none; }
     .btn-2 { background: #059669; color: #fff; border: none; }
     .btn-sub { background: #e2e8f0; color: #0f172a; border: none; }
-    .btn-word {
-      background: #10b981;
-      color: #fff;
-      border: none;
+    .btn-speaker {
+      background: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
       padding: 5px 10px;
-      font-size: 12px;
-      border-radius: 6px;
+      font-size: 15px;
+      line-height: 1;
+      border-radius: 7px;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .btn-speaker:hover {
+      background: #d1fae5;
     }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .status { font-size: 13px; color: #475569; margin-left: auto; }
@@ -218,7 +225,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <div style="max-height:460px;overflow-y:auto;">
           <table>
             <thead>
-              <tr><th>Từ</th><th>IPA</th><th>Nghĩa</th><th>Nghe</th></tr>
+              <tr><th>Từ</th><th>IPA</th><th>Nghĩa</th><th style="text-align:center;">Loa</th></tr>
             </thead>
             <tbody id="vocabBody"></tbody>
           </table>
@@ -234,10 +241,10 @@ HTML_PAGE = """<!DOCTYPE html>
   <div id="selPopup">
     <div class="pop-actions">
       <button class="pop-tr" onclick="lookupSelection()">IPA & Dịch</button>
-      <button class="pop-sp" onclick="speakSelection()">Đọc</button>
+      <button class="pop-sp" onclick="speakSelection()">🔊 Đọc</button>
       <button class="pop-cl" onclick="hidePopup()">×</button>
     </div>
-    <div id="popResult">Bấm "IPA & Dịch" hoặc "Đọc" cho phần đã chọn.</div>
+    <div id="popResult">Bấm "IPA & Dịch" hoặc "🔊 Đọc" cho phần đã chọn.</div>
   </div>
 
   <script>
@@ -247,6 +254,18 @@ HTML_PAGE = """<!DOCTYPE html>
     const fontRange = document.getElementById("fontRange");
     const fontVal = document.getElementById("fontVal");
     let currentSelectedText = "";
+    let activeAudio = null;
+
+    function playAudioUrl(url) {
+      if (activeAudio) {
+        try {
+          activeAudio.pause();
+          activeAudio.currentTime = 0;
+        } catch (e) {}
+      }
+      activeAudio = new Audio(url);
+      activeAudio.play();
+    }
 
     function normalizeTextKeepBreaks(raw) {
       return raw
@@ -344,8 +363,7 @@ HTML_PAGE = """<!DOCTYPE html>
         });
         const d = await r.json();
         if (d.error) throw new Error(d.error);
-        const audio = new Audio(d.url);
-        audio.play();
+        playAudioUrl(d.url);
         popRes.textContent = "Đang đọc phần bôi đen...";
       } catch (e) {
         popRes.textContent = "Lỗi đọc: " + e.message;
@@ -354,10 +372,10 @@ HTML_PAGE = """<!DOCTYPE html>
 
     async function speakWord(word, btn) {
       if (!word) return;
-      const oldLabel = btn ? btn.textContent : "Đọc";
+      const oldIcon = btn ? btn.innerHTML : "🔊";
       if (btn) {
         btn.disabled = true;
-        btn.textContent = "...";
+        btn.innerHTML = "⏳";
       }
       try {
         const r = await fetch("/tts", {
@@ -371,14 +389,13 @@ HTML_PAGE = """<!DOCTYPE html>
         });
         const d = await r.json();
         if (d.error) throw new Error(d.error);
-        const audio = new Audio(d.url);
-        audio.play();
+        playAudioUrl(d.url);
       } catch (e) {
         alert("Lỗi đọc từ: " + e.message);
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = oldLabel;
+          btn.innerHTML = oldIcon;
         }
       }
     }
@@ -413,7 +430,9 @@ HTML_PAGE = """<!DOCTYPE html>
               <td><b>${item.word}</b></td>
               <td><span class="ipa">${item.ipa}</span></td>
               <td>${item.meaning}</td>
-              <td><button class="btn-word" onclick="speakWord('${safeWord}', this)">Đọc</button></td>
+              <td style="text-align:center;">
+                <button class="btn-speaker" title="Nghe phát âm ${item.word}" onclick="speakWord('${safeWord}', this)">🔊</button>
+              </td>
             </tr>
           `;
         });
