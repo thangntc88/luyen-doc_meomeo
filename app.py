@@ -30,6 +30,27 @@ COMMON_WORDS = {
     "which", "where", "while", "should", "before", "into", "onto", "upon", "over"
 }
 
+VI_VOWELS = {
+    "iː": "i", "i": "i", "ɪ": "i",
+    "e": "ê", "ɛ": "e", "eɪ": "ây", "æ": "e",
+    "ɑː": "a", "ɑ": "a", "ʌ": "a", "ɒ": "o",
+    "ɔː": "o", "ɔ": "o", "ɔɪ": "oi",
+    "oʊ": "ô", "əʊ": "ô", "ʊ": "u", "uː": "u", "u": "u",
+    "aɪ": "ai", "aʊ": "ao",
+    "ə": "ơ", "ɜː": "ơ", "ər": "ơ", "ɚ": "ơ", "ɝ": "ơ",
+    "ɪə": "ia",
+}
+
+VI_CONS = {
+    "p": "p", "b": "b", "t": "t", "d": "đ", "k": "c", "g": "g", "ɡ": "g",
+    "f": "ph", "v": "v", "θ": "th", "ð": "đ", "s": "x", "z": "d",
+    "ʃ": "s", "ʒ": "d", "tʃ": "ch", "dʒ": "gi", "ʧ": "ch", "ʤ": "gi",
+    "h": "h", "l": "l", "m": "m", "n": "n", "ŋ": "ng",
+    "r": "r", "ɹ": "r", "ɾ": "r", "w": "u", "j": "i",
+}
+
+VI_TOKENS = sorted(set(VI_VOWELS) | set(VI_CONS), key=len, reverse=True)
+
 HTML_PAGE = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -95,6 +116,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-weight: 900;
       font-size: 1.12em;
       color: inherit;
+    }
+    .vi-box {
+      display: none;
+      margin-top: 12px;
+      padding: 14px 18px;
+      background: #f0fdf4;
+      border: 1.5px solid #86efac;
+      border-radius: 10px;
+      font-size: var(--font-size);
+      line-height: 1.9;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .vi-read {
+      color: #047857;
+      font-weight: 700;
+      font-size: 0.85em;
     }
     .meta-row {
       display: flex;
@@ -206,6 +244,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="card">
       <textarea id="inputText" placeholder="Dán văn bản tiếng Anh vào đây (không giới hạn ký tự, giữ xuống dòng và nhịp ngắt khi đọc)..."></textarea>
       <div id="formattedReader" class="reader-box" title="Bôi đen từ hoặc câu để xem IPA, nghĩa và nghe đọc"></div>
+      <div id="viReading" class="vi-box"></div>
 
       <div class="meta-row">
         <span id="charCount">0 ký tự</span>
@@ -218,6 +257,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="controls">
         <button id="btn1" class="btn-1" onclick="runAnalyze()">1. Phiên âm từ khó & Dịch</button>
         <button class="btn-sub" onclick="toggleReaderView()">Xem / Ẩn vùng bôi đen</button>
+        <button class="btn-sub" onclick="toggleViReading()">3. Cách đọc tiếng Việt</button>
 
         <select id="voiceSelect">
           <option value="en-US-AriaNeural">US - Nữ (AriaNeural)</option>
@@ -339,6 +379,44 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }
 
       reader.innerHTML = htmlLines.join("");
+    }
+
+    function renderViReading() {
+      const box = document.getElementById("viReading");
+      const cleaned = normalizeTextKeepBreaks(ta.value);
+      if (!cleaned) {
+        box.innerHTML = "Chưa có văn bản.";
+        return;
+      }
+      if (!currentVocabWords.length) {
+        box.innerHTML = "Hãy bấm nút 1 trước để tạo danh sách từ khó.";
+        return;
+      }
+      const viMap = new Map(currentVocabWords.map(v => [v.word.toLowerCase(), v.vi]));
+      const htmlLines = [];
+      for (const line of cleaned.split("\n")) {
+        if (!line.trim()) continue;
+        const html = line.split(/([A-Za-z]+)/).map(tok => {
+          const safe = escapeHtml(tok);
+          const vi = viMap.get(tok.toLowerCase());
+          if (tok.length >= 4 && vi && vi !== "—") {
+            return `${safe} <span class="vi-read">(${escapeHtml(vi)})</span>`;
+          }
+          return safe;
+        }).join("");
+        htmlLines.push(`<p class="reader-line">${html}</p>`);
+      }
+      box.innerHTML = htmlLines.join("");
+    }
+
+    function toggleViReading() {
+      const box = document.getElementById("viReading");
+      if (box.style.display === "block") {
+        box.style.display = "none";
+        return;
+      }
+      renderViReading();
+      box.style.display = "block";
     }
 
     function playAudioUrl(url) {
@@ -552,6 +630,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
           `;
         });
         document.getElementById("outGrid").style.display = "grid";
+        if (document.getElementById("viReading").style.display === "block") {
+          renderViReading();
+        }
         st.textContent = `Hoàn tất (${currentVocabWords.length} từ).`;
       } catch (e) {
         st.textContent = "Lỗi: " + e.message;
@@ -641,6 +722,57 @@ def get_fast_ipa(word: str) -> str:
     return "/—/"
 
 
+def tokenize_ipa(s: str):
+    s = re.sub(r"[ˈˌ/.\s]", "", s)
+    tokens, i = [], 0
+    while i < len(s):
+        for L in (3, 2, 1):
+            piece = s[i:i + L]
+            if piece in VI_TOKENS:
+                tokens.append(piece)
+                i += L
+                break
+        else:
+            i += 1
+    return tokens
+
+
+def ipa_to_vi(ipa_str: str) -> str:
+    tokens = tokenize_ipa(ipa_str)
+    if not any(t in VI_VOWELS for t in tokens):
+        return "—"
+
+    groups, pending = [], []
+    for t in tokens:
+        if t in VI_VOWELS:
+            groups.append((pending, t))
+            pending = []
+        else:
+            pending.append(t)
+    trailing = pending
+
+    out = []
+    for idx, (onset, v) in enumerate(groups):
+        coda = trailing if idx == len(groups) - 1 else []
+        vi_v = VI_VOWELS[v]
+        if v == "ə" and coda and coda[-1] == "n":
+            vi_v = "ừ"
+        syl = "".join(VI_CONS.get(c, "") for c in onset) + vi_v
+        syl += "".join(VI_CONS.get(c, "") for c in coda)
+        out.append(syl)
+    return "-".join(out)
+
+
+def get_vi_reading(word: str) -> str:
+    try:
+        conv = ipa.convert(word)
+        if not conv or "*" in conv:
+            return "—"
+        return ipa_to_vi(conv)
+    except Exception:
+        return "—"
+
+
 def translate_safe(text: str) -> str:
     translator = GoogleTranslator(source="en", target="vi")
     parts = []
@@ -703,7 +835,8 @@ def analyze():
         vocab.append({
             "word": w,
             "ipa": get_fast_ipa(w),
-            "meaning": meaning
+            "meaning": meaning,
+            "vi": get_vi_reading(w)
         })
 
     return jsonify({"translation": translation, "vocab": vocab})
