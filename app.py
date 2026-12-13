@@ -2,13 +2,12 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
-import threading
+import time
 import uuid
-import webbrowser
 from deep_translator import GoogleTranslator
 import edge_tts
 import eng_to_ipa as ipa
-from flask import Flask, jsonify, render_template_string, request, send_file
+from flask import Flask, jsonify, request, send_file
 
 app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -30,242 +29,149 @@ COMMON_WORDS = {
     "which", "where", "while", "should", "before", "into", "onto", "upon", "over"
 }
 
-SPECIAL_VI_PHONETICS = {
-    "i": "ai",
-    "want": "goăn",
+# Bảng sửa tay: ưu tiên cao nhất. Thêm từ đọc sai vào đây, viết chữ thường.
+VI_OVERRIDES = {
+    "question": "quét-sừn",
+    "location": "lô-cây-sừn",
+    "the": "đơ",
+    "a": "ơ",
+    "of": "óp",
+    "and": "en",
     "to": "tu",
-    "go": "gâu",
-    "school": "sờ cun",
-    "the": "đờ",
-    "a": "ây",
-    "an": "ân",
-    "am": "em",
-    "is": "ít",
-    "are": "a",
-    "was": "uót",
-    "were": "uơ",
-    "you": "diu",
-    "your": "do",
-    "my": "mai",
-    "we": "uy",
-    "they": "đây",
-    "he": "hi",
-    "she": "si",
-    "it": "ít",
-    "do": "đu",
-    "does": "đơ",
-    "have": "hép",
-    "has": "hét",
-    "had": "hét",
-    "can": "ken",
-    "will": "uill",
-    "would": "uút",
-    "could": "cút",
-    "should": "sút",
-    "love": "lớp",
-    "like": "lai",
-    "home": "hôm",
-    "book": "búc",
-    "read": "rít",
-    "write": "rai",
-    "speak": "spíc",
-    "listen": "lít sừn",
-    "english": "ing lịt"
+    "is": "iz",
 }
 
-HTML_PAGE = """<!DOCTYPE html>
+VI_VOWELS = {
+    "iː": "i", "i": "i", "ɪ": "i",
+    "e": "ê", "ɛ": "é", "eɪ": "ây", "æ": "e",
+    "ɑː": "a", "ɑ": "a", "ʌ": "a", "ɒ": "o",
+    "ɔː": "o", "ɔ": "o", "ɔɪ": "oi",
+    "oʊ": "ô", "əʊ": "ô", "ʊ": "u", "uː": "u", "u": "u",
+    "aɪ": "ai", "aʊ": "ao",
+    "ə": "ơ", "ɜː": "ơ", "ər": "ơ", "ɚ": "ơ", "ɝ": "ơ",
+    "ɪə": "ia",
+}
+
+VI_CONS = {
+    "kw": "qu",
+    "p": "p", "b": "b", "t": "t", "d": "đ", "k": "c", "g": "g", "ɡ": "g",
+    "f": "ph", "v": "v", "θ": "th", "ð": "đ", "s": "x", "z": "d",
+    "ʃ": "s", "ʒ": "d", "tʃ": "ch", "dʒ": "gi", "ʧ": "ch", "ʤ": "gi",
+    "h": "h", "l": "l", "m": "m", "n": "n", "ŋ": "ng",
+    "r": "r", "ɹ": "r", "ɾ": "r", "w": "u", "j": "i",
+}
+
+VI_TOKENS = sorted(set(VI_VOWELS) | set(VI_CONS), key=len, reverse=True)
+STOPS_AFTER_S = {"t", "tʃ", "p", "k"}
+
+HTML_PAGE = r"""<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Edge-TTS Reader & Phiên Âm</title>
   <style>
-    :root {
-      --font-size: 17px;
-    }
+    :root { --font-size: 17px; }
     body {
       font-family: "Segoe UI", Arial, sans-serif;
-      background: #f8fafc;
-      color: #0f172a;
-      margin: 0;
-      padding: 18px;
-      line-height: 1.65;
+      background: #f8fafc; color: #0f172a;
+      margin: 0; padding: 18px; line-height: 1.65;
     }
-    .wrap { max-width: 1120px; margin: 0 auto; }
+    .wrap { max-width: 1100px; margin: 0 auto; }
     h1 { font-size: 21px; margin: 0 0 14px; }
     .card {
-      background: #fff;
-      border: 1px solid #e2e8f0;
-      border-radius: 12px;
-      padding: 16px;
-      margin-bottom: 16px;
-      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+      background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
+      padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.04);
     }
     textarea {
-      width: 100%;
-      height: 160px;
-      padding: 12px;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      font-size: var(--font-size);
-      line-height: 1.7;
-      box-sizing: border-box;
-      resize: vertical;
+      width: 100%; height: 160px; padding: 12px;
+      border: 1px solid #cbd5e1; border-radius: 8px;
+      font-size: var(--font-size); line-height: 1.7;
+      box-sizing: border-box; resize: vertical;
     }
     .reader-box {
-      display: none;
-      margin-top: 12px;
-      padding: 16px 18px;
-      background: #ffffff;
-      border: 1.5px solid #94a3b8;
-      border-radius: 10px;
-      font-size: var(--font-size);
-      line-height: 1.9;
-      user-select: text;
-      -webkit-user-select: text;
+      display: none; margin-top: 12px; padding: 16px 18px;
+      background: #ffffff; border: 1.5px solid #94a3b8; border-radius: 10px;
+      font-size: var(--font-size); line-height: 1.9;
+      user-select: text; -webkit-user-select: text;
     }
-    .reader-line {
-      margin: 0 0 12px 0;
-    }
-    .reader-line:last-child {
-      margin-bottom: 0;
-    }
+    .reader-line { margin: 0 0 12px 0; }
+    .reader-line:last-child { margin-bottom: 0; }
     .reader-heading {
-      font-weight: 900;
-      color: #0f172a;
+      font-weight: 900; color: #0f172a;
       font-size: calc(var(--font-size) + 3px);
-      margin: 16px 0 8px 0;
-      padding-bottom: 4px;
+      margin: 16px 0 8px 0; padding-bottom: 4px;
       border-bottom: 1px solid #e2e8f0;
     }
-    .vocab-mark {
-      font-weight: 800;
-      color: #1e3a8a;
-      background: #fef08a;
-      padding: 1px 5px;
-      border-radius: 4px;
-      border-bottom: 2px solid #2563eb;
+    .vocab-mark { font-weight: 900; font-size: 1.12em; color: inherit; }
+    .vi-box {
+      display: none; margin-top: 12px; padding: 16px 18px;
+      background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px;
+      font-size: var(--font-size); line-height: 1.9;
+      user-select: text; -webkit-user-select: text;
+    }
+    .vi-title { font-weight: 800; color: #047857; margin-bottom: 8px; font-size: 14px; }
+    .kara-box {
+      display: none; margin-top: 12px; padding: 16px 18px;
+      background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 10px;
+      font-size: var(--font-size); line-height: 1.9;
+      user-select: text; -webkit-user-select: text;
+    }
+    .kw { color: #94a3b8; transition: color 0.15s, font-size 0.15s; }
+    .kw.done { color: #0f172a; }
+    .kw.cur {
+      color: #dc2626; font-weight: 900; font-size: 1.18em;
+      text-shadow: 0 0 10px rgba(220, 38, 38, 0.35);
     }
     .meta-row {
-      display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
-      font-size: 13px;
-      color: #64748b;
-      margin-top: 6px;
+      display: flex; justify-content: space-between; flex-wrap: wrap;
+      gap: 8px; font-size: 13px; color: #64748b; margin-top: 6px;
     }
     .controls {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-top: 12px;
-      align-items: center;
+      display: flex; flex-wrap: wrap; gap: 10px;
+      margin-top: 12px; align-items: center;
     }
     button, select, input[type="range"] {
-      padding: 8px 12px;
-      border-radius: 8px;
-      font-size: 14px;
-      font-weight: 600;
-      border: 1px solid #cbd5e1;
-      cursor: pointer;
+      padding: 8px 12px; border-radius: 8px; font-size: 14px; font-weight: 600;
+      border: 1px solid #cbd5e1; cursor: pointer;
     }
     select { background: #fff; color: #0f172a; }
     .btn-1 { background: #2563eb; color: #fff; border: none; }
     .btn-2 { background: #059669; color: #fff; border: none; }
-    .btn-vi { background: #7c3aed; color: #fff; border: none; }
     .btn-sub { background: #e2e8f0; color: #0f172a; border: none; }
     .btn-speaker {
-      background: #ecfdf5;
-      color: #047857;
-      border: 1px solid #a7f3d0;
-      padding: 5px 10px;
-      font-size: 15px;
-      line-height: 1;
-      border-radius: 7px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
+      background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;
+      padding: 5px 10px; font-size: 15px; line-height: 1; border-radius: 7px;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
     }
     .btn-speaker:hover { background: #d1fae5; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .status { font-size: 13px; color: #475569; margin-left: auto; }
     .audio-wrap {
-      display: none;
-      align-items: center;
-      gap: 12px;
-      margin-top: 12px;
-      padding: 10px 12px;
-      background: #f1f5f9;
-      border-radius: 8px;
+      display: none; align-items: center; gap: 12px; margin-top: 12px;
+      padding: 10px 12px; background: #f1f5f9; border-radius: 8px;
     }
     audio { flex: 1; }
-    .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 16px; }
-    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
-    .card-header-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 10px;
-      flex-wrap: wrap;
-    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
     table { width: 100%; border-collapse: collapse; font-size: var(--font-size); }
     th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
     th { background: #f1f5f9; font-size: 14px; }
     .ipa { color: #2563eb; font-weight: 600; }
-    .vi-phon { color: #0f766e; font-weight: 700; font-style: italic; }
-    .vi-full-box {
-      white-space: pre-wrap;
-      font-size: var(--font-size);
-      line-height: 1.85;
-      color: #0f766e;
-      background: #f0fdfa;
-      border: 1px solid #99f6e4;
-      border-radius: 8px;
-      padding: 12px 14px;
-    }
     .trans { white-space: pre-wrap; font-size: var(--font-size); line-height: 1.75; }
-
-    /* Popup từ điển khi bôi đen */
     #selPopup {
-      position: fixed;
-      display: none;
-      z-index: 99999;
-      background: #0f172a;
-      color: #fff;
-      padding: 10px 12px;
-      border-radius: 10px;
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.35);
-      border: 1px solid #334155;
-      max-width: 400px;
-      min-width: 250px;
-      font-size: 13.5px;
+      position: fixed; display: none; z-index: 99999;
+      background: #0f172a; color: #fff; padding: 10px 12px; border-radius: 10px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.35); border: 1px solid #334155;
+      max-width: 390px; min-width: 245px; font-size: 13.5px;
     }
-    #selPopup .pop-actions {
-      display: flex;
-      gap: 6px;
-      margin-bottom: 8px;
-      align-items: center;
-    }
-    #selPopup button {
-      padding: 5px 10px;
-      font-size: 12.5px;
-      border-radius: 6px;
-      border: none;
-      cursor: pointer;
-    }
+    #selPopup .pop-actions { display: flex; gap: 6px; margin-bottom: 8px; align-items: center; }
+    #selPopup button { padding: 5px 10px; font-size: 12.5px; border-radius: 6px; border: none; cursor: pointer; }
     .pop-sp { background: #10b981; color: #fff; }
     .pop-cl { background: #475569; color: #fff; margin-left: auto; }
     .pop-sel-label {
-      font-size: 12px;
-      color: #93c5fd;
-      font-weight: 600;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 215px;
+      font-size: 12px; color: #93c5fd; font-weight: 600;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px;
     }
     #popResult { white-space: pre-wrap; line-height: 1.55; color: #f8fafc; }
   </style>
@@ -275,8 +181,10 @@ HTML_PAGE = """<!DOCTYPE html>
     <h1>Edge-TTS Reader: Luyện Đọc, Phiên Âm & Dịch</h1>
 
     <div class="card">
-      <textarea id="inputText" placeholder="Dán toàn bộ bài đọc tiếng Anh vào đây (không giới hạn ký tự, giữ xuống dòng và nhịp ngắt khi đọc)..."></textarea>
-      <div id="formattedReader" class="reader-box" title="Bôi đen từ hoặc đoạn văn để tự động xem IPA, đọc chữ Việt và nghĩa"></div>
+      <textarea id="inputText" placeholder="Dán văn bản tiếng Anh vào đây (không giới hạn ký tự, giữ xuống dòng và nhịp ngắt khi đọc)..."></textarea>
+      <div id="formattedReader" class="reader-box" title="Bôi đen từ hoặc câu để xem IPA, nghĩa và nghe đọc"></div>
+      <div id="viReading" class="vi-box"></div>
+      <div id="karaBox" class="kara-box"></div>
 
       <div class="meta-row">
         <span id="charCount">0 ký tự</span>
@@ -289,6 +197,7 @@ HTML_PAGE = """<!DOCTYPE html>
       <div class="controls">
         <button id="btn1" class="btn-1" onclick="runAnalyze()">1. Phiên âm từ khó & Dịch</button>
         <button class="btn-sub" onclick="toggleReaderView()">Xem / Ẩn vùng bôi đen</button>
+        <button class="btn-sub" onclick="toggleViReading()">3. Đọc theo tiếng Việt</button>
 
         <select id="voiceSelect">
           <option value="en-US-AriaNeural">US - Nữ (AriaNeural)</option>
@@ -296,49 +205,39 @@ HTML_PAGE = """<!DOCTYPE html>
         </select>
 
         <select id="rateSelect">
-          <option value="-25%">Tốc độ: 0.75x</option>
-          <option value="-10%" selected>Tốc độ: 0.9x (-10%)</option>
           <option value="+0%">Tốc độ: 1.0x (Chuẩn)</option>
-          <option value="+15%">Tốc độ: 1.15x</option>
+          <option value="-10%" selected>Tốc độ: 0.9x</option>
+          <option value="-20%">Tốc độ: 0.8x</option>
+          <option value="-30%">Tốc độ: 0.7x</option>
+          <option value="-40%">Tốc độ: 0.6x</option>
+          <option value="-50%">Tốc độ: 0.5x</option>
         </select>
 
-        <button id="btn2" class="btn-2" onclick="runTTS()">2. Đọc cả bài (EN)</button>
+        <button id="btn2" class="btn-2" onclick="runTTS()">2. Đọc đoạn văn</button>
         <span id="status" class="status"></span>
       </div>
 
       <div id="audioWrap" class="audio-wrap">
         <audio id="player" controls></audio>
-        <a id="dlLink" href="#" download="edge_tts_full_article.mp3" style="font-weight:600;color:#2563eb;text-decoration:none;">Tải MP3 cả bài</a>
+        <a id="dlLink" href="#" download="edge_tts_audio.mp3" style="font-weight:600;color:#2563eb;text-decoration:none;">Tải MP3</a>
       </div>
-    </div>
-
-    <div id="viFullCard" class="card" style="display:none;">
-      <h3 style="margin-top:0;">Cách đọc cả bài theo chữ tiếng Việt</h3>
-      <div id="viFullBox" class="vi-full-box"></div>
     </div>
 
     <div id="outGrid" class="grid" style="display:none;">
       <div class="card">
         <h3 style="margin-top:0;">Từ mới / Từ khó & Phiên âm</h3>
-        <div style="max-height:480px;overflow-y:auto;">
+        <div style="max-height:460px;overflow-y:auto;">
           <table>
             <thead>
-              <tr><th>Từ</th><th>IPA</th><th>Đọc chữ Việt</th><th>Nghĩa</th><th style="text-align:center;">Loa</th></tr>
+              <tr><th>Từ</th><th>IPA</th><th>Nghĩa</th><th style="text-align:center;">Loa</th></tr>
             </thead>
             <tbody id="vocabBody"></tbody>
           </table>
         </div>
       </div>
       <div class="card">
-        <div class="card-header-row">
-          <h3 style="margin:0;">Bản dịch tiếng Việt</h3>
-          <button id="btnViTTS" class="btn-vi" onclick="runVietnameseTTS()">🔊 Đọc tiếng Việt</button>
-        </div>
+        <h3 style="margin-top:0;">Bản dịch tiếng Việt</h3>
         <div id="transBox" class="trans"></div>
-        <div id="viAudioWrap" class="audio-wrap">
-          <audio id="viPlayer" controls></audio>
-          <a id="viDlLink" href="#" download="edge_tts_vietnamese.mp3" style="font-weight:600;color:#7c3aed;text-decoration:none;">Tải MP3 VN</a>
-        </div>
       </div>
     </div>
   </div>
@@ -349,7 +248,7 @@ HTML_PAGE = """<!DOCTYPE html>
       <span id="popSelLabel" class="pop-sel-label"></span>
       <button class="pop-cl" onmousedown="event.preventDefault()" onclick="hidePopup()">×</button>
     </div>
-    <div id="popResult">Đang tra IPA, đọc chữ Việt & nghĩa...</div>
+    <div id="popResult">Đang tra IPA & nghĩa...</div>
   </div>
 
   <script>
@@ -359,12 +258,18 @@ HTML_PAGE = """<!DOCTYPE html>
     const cc = document.getElementById("charCount");
     const fontRange = document.getElementById("fontRange");
     const fontVal = document.getElementById("fontVal");
+    const player = document.getElementById("player");
     let currentSelectedText = "";
     let lastLookedUpText = "";
     let activeAudio = null;
     let currentVocabWords = [];
     let popupTimer = null;
     let lookupReqId = 0;
+    let karaTimings = [];
+    let karaEls = [];
+    let viCache = {};
+
+    const WORD_SPLIT = /([A-Za-z]+(?:'[A-Za-z]+)?)/;
 
     function escapeHtml(str) {
       return str
@@ -374,17 +279,22 @@ HTML_PAGE = """<!DOCTYPE html>
         .replace(/"/g, "&quot;");
     }
 
-    function escapeRegExp(str) {
-      return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    }
-
     function isHeadingLine(line) {
       const t = line.trim();
       if (!t) return false;
       if (/^(part|section|unit|chapter|question|topic|follow-up|task)\b/i.test(t)) return true;
-      const wordCount = t.split(/\\s+/).length;
+      const wordCount = t.split(/\s+/).length;
       if (wordCount <= 12 && !/[.!?,:;]$/.test(t)) return true;
       return false;
+    }
+
+    function normalizeTextKeepBreaks(raw) {
+      return raw
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
     }
 
     function renderFormattedReader(rawText, vocabList = currentVocabWords) {
@@ -393,32 +303,119 @@ HTML_PAGE = """<!DOCTYPE html>
         reader.innerHTML = "";
         return;
       }
-
       const vocabSet = new Set((vocabList || []).map(v => (v.word || "").toLowerCase()).filter(Boolean));
-      const vocabPattern = vocabSet.size > 0
-        ? new RegExp(`\\b(${Array.from(vocabSet).map(escapeRegExp).join("|")})[a-z]*\\b`, "gi")
-        : null;
-
-      const lines = cleaned.split("\\n");
       const htmlLines = [];
-
-      for (const line of lines) {
+      for (const line of cleaned.split("\n")) {
         if (!line.trim()) continue;
-        const heading = isHeadingLine(line);
-        let safe = escapeHtml(line);
-
-        if (heading) {
-          htmlLines.push(`<div class="reader-heading">${safe}</div>`);
+        if (isHeadingLine(line)) {
+          htmlLines.push(`<div class="reader-heading">${escapeHtml(line)}</div>`);
         } else {
-          if (vocabPattern) {
-            safe = safe.replace(vocabPattern, match => `<span class="vocab-mark">${match}</span>`);
-          }
-          htmlLines.push(`<p class="reader-line">${safe}</p>`);
+          const html = line.split(WORD_SPLIT).map((tok, i) => {
+            const safe = escapeHtml(tok);
+            if (i % 2 === 1 && tok.length >= 4 && vocabSet.has(tok.toLowerCase())) {
+              return `<span class="vocab-mark">${safe}</span>`;
+            }
+            return safe;
+          }).join("");
+          htmlLines.push(`<p class="reader-line">${html}</p>`);
         }
       }
-
       reader.innerHTML = htmlLines.join("");
     }
+
+    async function ensureViReadings(text) {
+      const words = [...new Set(
+        (text.match(/[A-Za-z]+(?:'[A-Za-z]+)?/g) || []).map(w => w.toLowerCase())
+      )];
+      const missing = words.filter(w => !(w in viCache));
+      if (!missing.length) return;
+      const r = await fetch("/vi_readings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ words: missing })
+      });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      Object.assign(viCache, d);
+    }
+
+    async function renderViReading() {
+      const box = document.getElementById("viReading");
+      const cleaned = normalizeTextKeepBreaks(ta.value);
+      if (!cleaned) {
+        box.innerHTML = '<div class="vi-title">Đọc theo tiếng Việt</div>Chưa có văn bản.';
+        return;
+      }
+      box.innerHTML = '<div class="vi-title">Đọc theo tiếng Việt</div>Đang tạo cách đọc...';
+      try {
+        await ensureViReadings(cleaned);
+      } catch (e) {
+        box.innerHTML = '<div class="vi-title">Đọc theo tiếng Việt</div>Lỗi: ' + escapeHtml(e.message);
+        return;
+      }
+      const htmlLines = [];
+      for (const line of cleaned.split("\n")) {
+        if (!line.trim()) continue;
+        const text = line.split(WORD_SPLIT).map((tok, i) => {
+          if (i % 2 === 0) return escapeHtml(tok);
+          const vi = viCache[tok.toLowerCase()];
+          return escapeHtml(vi && vi !== "—" ? vi : tok);
+        }).join("");
+        htmlLines.push(`<p class="reader-line">${text}</p>`);
+      }
+      box.innerHTML = '<div class="vi-title">Đọc theo tiếng Việt</div>' + htmlLines.join("");
+    }
+
+    async function toggleViReading() {
+      const box = document.getElementById("viReading");
+      if (box.style.display === "block") {
+        box.style.display = "none";
+        return;
+      }
+      box.style.display = "block";
+      await renderViReading();
+    }
+
+    function renderKaraoke(rawText) {
+      const box = document.getElementById("karaBox");
+      const cleaned = normalizeTextKeepBreaks(rawText);
+      let idx = 0;
+      const htmlLines = [];
+      for (const line of cleaned.split("\n")) {
+        if (!line.trim()) continue;
+        const parts = line.split(WORD_SPLIT).map((tok, i) => {
+          if (i % 2 === 0) return escapeHtml(tok);
+          const el = `<span class="kw" data-i="${idx}">${escapeHtml(tok)}</span>`;
+          idx++;
+          return el;
+        }).join("");
+        const cls = isHeadingLine(line) ? "reader-heading" : "reader-line";
+        htmlLines.push(`<div class="${cls}">${parts}</div>`);
+      }
+      box.innerHTML = htmlLines.join("");
+      box.style.display = "block";
+      karaEls = Array.from(box.querySelectorAll(".kw"));
+    }
+
+    function updateKaraoke() {
+      if (!karaEls.length) return;
+      const t = player.currentTime * 1000;
+      let cur = -1;
+      while (cur + 1 < karaTimings.length && karaTimings[cur + 1][0] <= t) cur++;
+      for (let j = 0; j < karaEls.length; j++) {
+        karaEls[j].classList.toggle("done", j < cur);
+        karaEls[j].classList.toggle("cur", j === cur);
+      }
+    }
+
+    player.addEventListener("timeupdate", updateKaraoke);
+    player.addEventListener("seeked", updateKaraoke);
+    player.addEventListener("ended", () => {
+      karaEls.forEach(el => {
+        el.classList.add("done");
+        el.classList.remove("cur");
+      });
+    });
 
     function playAudioUrl(url) {
       if (activeAudio) {
@@ -429,22 +426,6 @@ HTML_PAGE = """<!DOCTYPE html>
       }
       activeAudio = new Audio(url);
       activeAudio.play();
-    }
-
-    function normalizeTextKeepBreaks(raw) {
-      return raw
-        .replace(/\\r\\n/g, "\\n")
-        .replace(/\\r/g, "\\n")
-        .replace(/[ \\t]+/g, " ")
-        .replace(/\\n{3,}/g, "\\n\\n")
-        .trim();
-    }
-
-    function getFullArticleText() {
-      const fromTa = normalizeTextKeepBreaks(ta.value);
-      if (fromTa) return fromTa;
-      const fromReader = normalizeTextKeepBreaks(reader.innerText || "");
-      return fromReader;
     }
 
     ta.addEventListener("input", () => {
@@ -483,7 +464,7 @@ HTML_PAGE = """<!DOCTYPE html>
     async function autoLookupSelection(textToLookup) {
       const reqId = ++lookupReqId;
       const popRes = document.getElementById("popResult");
-      popRes.textContent = "Đang tra IPA, đọc chữ Việt & nghĩa...";
+      popRes.textContent = "Đang tra IPA & nghĩa...";
       try {
         const r = await fetch("/lookup_selection", {
           method: "POST",
@@ -492,11 +473,8 @@ HTML_PAGE = """<!DOCTYPE html>
         });
         const d = await r.json();
         if (reqId !== lookupReqId) return;
-        const lines = [];
-        if (d.ipa) lines.push(`IPA: ${d.ipa}`);
-        if (d.vi_phonetic) lines.push(`Đọc chữ Việt: ${d.vi_phonetic}`);
-        lines.push(`Nghĩa: ${d.translation || "(Không có kết quả)"}`);
-        popRes.textContent = lines.join("\\n");
+        const ipaLine = d.ipa ? `IPA: ${d.ipa}\n` : "";
+        popRes.textContent = `${ipaLine}Nghĩa: ${d.translation || "(Không có kết quả)"}`;
       } catch (e) {
         if (reqId !== lookupReqId) return;
         popRes.textContent = "Lỗi: " + e;
@@ -513,21 +491,15 @@ HTML_PAGE = """<!DOCTYPE html>
       document.getElementById("popSelLabel").textContent = sel.length > 35 ? sel.slice(0, 35) + "..." : sel;
       popup.style.display = "block";
 
-      let leftPos = 24;
-      let topPos = 80;
       if (selObj && selObj.rangeCount > 0) {
         const rect = selObj.getRangeAt(0).getBoundingClientRect();
         if (rect && (rect.width > 0 || rect.height > 0)) {
-          leftPos = Math.min(window.innerWidth - 415, Math.max(12, rect.left));
-          topPos = Math.min(window.innerHeight - 190, Math.max(12, rect.bottom + 8));
-          popup.style.left = leftPos + "px";
-          popup.style.top = topPos + "px";
+          popup.style.left = Math.min(window.innerWidth - 405, Math.max(12, rect.left)) + "px";
+          popup.style.top = Math.min(window.innerHeight - 170, Math.max(12, rect.bottom + 8)) + "px";
         }
       } else if (typeof clientX === "number" && typeof clientY === "number") {
-        leftPos = Math.min(window.innerWidth - 415, Math.max(12, clientX));
-        topPos = Math.min(window.innerHeight - 190, Math.max(12, clientY + 12));
-        popup.style.left = leftPos + "px";
-        popup.style.top = topPos + "px";
+        popup.style.left = Math.min(window.innerWidth - 405, Math.max(12, clientX)) + "px";
+        popup.style.top = Math.min(window.innerHeight - 170, Math.max(12, clientY + 12)) + "px";
       }
 
       if (isNewText && sel !== lastLookedUpText) {
@@ -556,23 +528,28 @@ HTML_PAGE = """<!DOCTYPE html>
       lastLookedUpText = "";
     }
 
+    async function requestTTS(text, voice, rate) {
+      const r = await fetch("/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, voice, rate })
+      });
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      return d;
+    }
+
     async function speakSelection() {
       if (!currentSelectedText) return;
       const popRes = document.getElementById("popResult");
       const prevText = popRes.textContent;
       popRes.textContent = "Đang tạo giọng đọc...";
       try {
-        const r = await fetch("/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: currentSelectedText,
-            voice: document.getElementById("voiceSelect").value,
-            rate: document.getElementById("rateSelect").value
-          })
-        });
-        const d = await r.json();
-        if (d.error) throw new Error(d.error);
+        const d = await requestTTS(
+          currentSelectedText,
+          document.getElementById("voiceSelect").value,
+          document.getElementById("rateSelect").value
+        );
         playAudioUrl(d.url);
         popRes.textContent = prevText && !prevText.startsWith("Đang tạo") ? prevText : "Đang đọc phần bôi đen...";
       } catch (e) {
@@ -588,17 +565,11 @@ HTML_PAGE = """<!DOCTYPE html>
         btn.innerHTML = "⏳";
       }
       try {
-        const r = await fetch("/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: word,
-            voice: document.getElementById("voiceSelect").value,
-            rate: document.getElementById("rateSelect").value
-          })
-        });
-        const d = await r.json();
-        if (d.error) throw new Error(d.error);
+        const d = await requestTTS(
+          word,
+          document.getElementById("voiceSelect").value,
+          document.getElementById("rateSelect").value
+        );
         playAudioUrl(d.url);
       } catch (e) {
         alert("Lỗi đọc từ: " + e.message);
@@ -615,12 +586,12 @@ HTML_PAGE = """<!DOCTYPE html>
       if (!text) return alert("Vui lòng nhập đoạn văn tiếng Anh.");
       ta.value = text;
       reader.style.display = "block";
-      renderFormattedReader(text);
+      renderFormattedReader(text, []);
 
       const btn = document.getElementById("btn1");
       const st = document.getElementById("status");
       btn.disabled = true;
-      st.textContent = "Đang dịch, phiên âm IPA & tạo chữ đọc tiếng Việt...";
+      st.textContent = "Đang dịch & tra phiên âm...";
       try {
         const res = await fetch("/analyze", {
           method: "POST",
@@ -633,11 +604,6 @@ HTML_PAGE = """<!DOCTYPE html>
         currentVocabWords = data.vocab || [];
         renderFormattedReader(text, currentVocabWords);
 
-        const viFullBox = document.getElementById("viFullBox");
-        const viFullCard = document.getElementById("viFullCard");
-        viFullBox.textContent = data.full_vi_phonetic || "";
-        viFullCard.style.display = data.full_vi_phonetic ? "block" : "none";
-
         document.getElementById("transBox").textContent = data.translation || "";
         const tbody = document.getElementById("vocabBody");
         tbody.innerHTML = "";
@@ -647,7 +613,6 @@ HTML_PAGE = """<!DOCTYPE html>
             <tr>
               <td><b>${item.word}</b></td>
               <td><span class="ipa">${item.ipa}</span></td>
-              <td><span class="vi-phon">${item.vi_phonetic || "—"}</span></td>
               <td>${item.meaning}</td>
               <td style="text-align:center;">
                 <button class="btn-speaker" title="Nghe phát âm ${item.word}" onclick="speakWord('${safeWord}', this)">🔊</button>
@@ -665,68 +630,32 @@ HTML_PAGE = """<!DOCTYPE html>
     }
 
     async function runTTS() {
-      const text = getFullArticleText();
-      if (!text) return alert("Vui lòng nhập toàn bộ bài đọc tiếng Anh trước khi nghe.");
+      const text = normalizeTextKeepBreaks(ta.value);
+      if (!text) return alert("Vui lòng nhập đoạn văn tiếng Anh.");
       const btn = document.getElementById("btn2");
       const st = document.getElementById("status");
       btn.disabled = true;
-      st.textContent = "Đang tạo file nghe trọn cả bài...";
+      st.textContent = "Đang tạo giọng đọc (giữ nhịp ngắt nghỉ)...";
       try {
-        const res = await fetch("/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text,
-            voice: document.getElementById("voiceSelect").value,
-            rate: document.getElementById("rateSelect").value
-          })
-        });
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
+        const data = await requestTTS(
+          text,
+          document.getElementById("voiceSelect").value,
+          document.getElementById("rateSelect").value
+        );
+        karaTimings = data.timings || [];
+        renderKaraoke(text);
+
         const wrap = document.getElementById("audioWrap");
-        const player = document.getElementById("player");
         const dl = document.getElementById("dlLink");
         player.src = data.url;
         dl.href = data.url;
         wrap.style.display = "flex";
         player.play();
-        st.textContent = "Đang phát trọn cả bài (có thanh tua & tải MP3).";
+        st.textContent = karaTimings.length
+          ? "Sẵn sàng nghe & tải MP3."
+          : "Sẵn sàng nghe (không có dữ liệu thời gian từng từ nên không tô sáng).";
       } catch (e) {
         st.textContent = "Lỗi TTS: " + e.message;
-      } finally {
-        btn.disabled = false;
-      }
-    }
-
-    async function runVietnameseTTS() {
-      const viText = (document.getElementById("transBox").textContent || "").trim();
-      if (!viText) return alert("Chưa có bản dịch tiếng Việt để đọc.");
-      const btn = document.getElementById("btnViTTS");
-      const st = document.getElementById("status");
-      btn.disabled = true;
-      st.textContent = "Đang tạo giọng đọc tiếng Việt...";
-      try {
-        const res = await fetch("/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: viText,
-            voice: "vi-VN-HoaiMyNeural",
-            rate: document.getElementById("rateSelect").value
-          })
-        });
-        const data = await res.json();
-        if (data.error) throw new Error(data.error);
-        const wrap = document.getElementById("viAudioWrap");
-        const player = document.getElementById("viPlayer");
-        const dl = document.getElementById("viDlLink");
-        player.src = data.url;
-        dl.href = data.url;
-        wrap.style.display = "flex";
-        player.play();
-        st.textContent = "Sẵn sàng nghe & tải MP3 tiếng Việt.";
-      } catch (e) {
-        st.textContent = "Lỗi đọc tiếng Việt: " + e.message;
       } finally {
         btn.disabled = false;
       }
@@ -779,79 +708,59 @@ def get_fast_ipa(word: str) -> str:
     return "/—/"
 
 
-def ipa_to_vietnamese_phonetic(ipa_str: str, raw_word: str = "") -> str:
-    lw = (raw_word or "").lower().strip()
-    if lw in SPECIAL_VI_PHONETICS:
-        return SPECIAL_VI_PHONETICS[lw]
-    if not ipa_str or ipa_str == "/—/":
-        return raw_word or "—"
-
-    s = ipa_str.strip("/").lower()
-    s = s.replace("ˈ", "").replace("ˌ", "").replace("ː", "").replace(".", " ")
-
-    replacements = [
-        ("eɪ", "ây"),
-        ("aɪ", "ai"),
-        ("ɔɪ", "oi"),
-        ("aʊ", "ao"),
-        ("oʊ", "âu"),
-        ("əʊ", "âu"),
-        ("ɪə", "ia"),
-        ("eə", "e-a"),
-        ("ʊə", "ua"),
-        ("tʃ", "ch"),
-        ("dʒ", "dờ"),
-        ("ʃ", "sờ"),
-        ("ʒ", "dờ"),
-        ("θ", "thờ"),
-        ("ð", "đờ"),
-        ("ŋ", "ng"),
-        ("æ", "e"),
-        ("ɑ", "a"),
-        ("ɒ", "o"),
-        ("ɔ", "o"),
-        ("ə", "ơ"),
-        ("ɜ", "ơ"),
-        ("ʌ", "ă"),
-        ("ɪ", "i"),
-        ("i", "i"),
-        ("ʊ", "u"),
-        ("u", "u"),
-        ("ɛ", "e"),
-        ("e", "ê"),
-        ("j", "di"),
-        ("w", "u"),
-        ("r", "r"),
-        ("l", "l"),
-        ("m", "m"),
-        ("n", "n"),
-        ("p", "p"),
-        ("b", "b"),
-        ("t", "t"),
-        ("d", "đ"),
-        ("k", "c"),
-        ("g", "g"),
-        ("f", "ph"),
-        ("v", "v"),
-        ("s", "x"),
-        ("z", "d"),
-        ("h", "h"),
-    ]
-    for k, v in replacements:
-        s = s.replace(k, v)
-
-    s = re.sub(r"[^a-zàáạảãâấầậẩẫăắằặẳẵèéẹẻẽêếềệểễìíịỉĩòóọỏõôốồộổỗơớờợởỡùúụủũưứừựửữỳýỵỷỹđ\-\s]", "", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s or (raw_word or "—")
+def tokenize_ipa(s: str):
+    s = re.sub(r"[ˈˌ/.\s]", "", s)
+    tokens, i = [], 0
+    while i < len(s):
+        for L in (3, 2, 1):
+            piece = s[i:i + L]
+            if piece in VI_TOKENS:
+                tokens.append(piece)
+                i += L
+                break
+        else:
+            i += 1
+    return tokens
 
 
-def convert_full_text_to_vi_phonetic(text: str) -> str:
-    def repl_word(match):
-        w = match.group(0)
-        ipa_val = get_fast_ipa(w.lower())
-        return ipa_to_vietnamese_phonetic(ipa_val, w)
+def ipa_to_vi_rules(ipa_str: str) -> str:
+    tokens = tokenize_ipa(ipa_str)
+    if not any(t in VI_VOWELS for t in tokens):
+        return "—"
 
-    return re.sub(r"\b[a-zA-Z]+(?:'[a-zA-Z]+)?\b", repl_word, text)
+    groups, pending = [], []
+    for t in tokens:
+        if t in VI_VOWELS:
+            groups.append((pending, t))
+            pending = []
+        else:
+            pending.append(t)
+    trailing = pending
+
+    out = []
+    for idx, (onset, v) in enumerate(groups):
+        if len(onset) >= 2 and onset[0] == "s" and onset[1] in STOPS_AFTER_S:
+            onset = ["s"] + onset[2:]
+        coda = trailing if idx == len(groups) - 1 else []
+        vi_v = VI_VOWELS[v]
+        if v == "ə" and coda and coda[-1] == "n":
+            vi_v = "ừ"
+        syl = "".join(VI_CONS.get(c, "") for c in onset) + vi_v
+        syl += "".join(VI_CONS.get(c, "") for c in coda)
+        out.append(syl)
+    return "-".join(out)
+
+
+def get_vi_reading(word: str) -> str:
+    if word in VI_OVERRIDES:
+        return VI_OVERRIDES[word]
+    try:
+        conv = ipa.convert(word)
+        if not conv or "*" in conv:
+            return "—"
+        return ipa_to_vi_rules(conv)
+    except Exception:
+        return "—"
 
 
 def translate_safe(text: str) -> str:
@@ -867,41 +776,44 @@ def translate_safe(text: str) -> str:
 
 @app.route("/")
 def index():
-    return render_template_string(HTML_PAGE)
+    return HTML_PAGE
 
 
 @app.route("/lookup_selection", methods=["POST"])
 def lookup_selection():
     snippet = (request.json or {}).get("text", "").strip()
     if not snippet:
-        return jsonify({"ipa": "", "vi_phonetic": "", "translation": ""})
+        return jsonify({"ipa": "", "translation": ""})
 
     words = re.findall(r"[a-zA-Z]+(?:'[a-zA-Z]+)?", snippet)
     ipa_text = ""
-    vi_phonetic = ""
     if len(words) == 1:
         ipa_text = get_fast_ipa(words[0].lower())
-        vi_phonetic = ipa_to_vietnamese_phonetic(ipa_text, words[0])
-    elif 1 < len(words) <= 5:
+    elif 1 < len(words) <= 4:
         ipa_list = [get_fast_ipa(w.lower()) for w in words]
-        vi_list = [ipa_to_vietnamese_phonetic(x, w) for x, w in zip(ipa_list, words)]
         if any(x != "/—/" for x in ipa_list):
             ipa_text = " ".join(ipa_list)
-        if any(y != "—" for y in vi_list):
-            vi_phonetic = " · ".join(vi_list)
 
-    return jsonify({
-        "ipa": ipa_text,
-        "vi_phonetic": vi_phonetic,
-        "translation": translate_safe(snippet)
-    })
+    return jsonify({"ipa": ipa_text, "translation": translate_safe(snippet)})
+
+
+@app.route("/vi_readings", methods=["POST"])
+def vi_readings():
+    words = (request.json or {}).get("words", [])[:1000]
+    result = {}
+    for w in words:
+        w = str(w).strip().lower()
+        if not w or not re.search(r"[a-z]", w):
+            continue
+        result[w] = get_vi_reading(w)
+    return jsonify(result)
 
 
 @app.route("/analyze", methods=["POST"])
 def analyze():
     text = (request.json or {}).get("text", "")
     if not text.strip():
-        return jsonify({"translation": "", "full_vi_phonetic": "", "vocab": []})
+        return jsonify({"translation": "", "vocab": []})
 
     words, seen = [], set()
     for w in re.findall(r"\b[a-zA-Z]{4,}\b", text.lower()):
@@ -910,30 +822,29 @@ def analyze():
             words.append(w)
     words = words[:50]
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         fut_trans = pool.submit(translate_safe, text)
         fut_meanings = pool.submit(translate_safe, "\n".join(words)) if words else None
-        fut_full_vi = pool.submit(convert_full_text_to_vi_phonetic, text)
         translation = fut_trans.result()
         raw_meanings = fut_meanings.result().split("\n") if fut_meanings else []
-        full_vi_phonetic = fut_full_vi.result()
 
     vocab = []
     for idx, w in enumerate(words):
         meaning = raw_meanings[idx].strip() if idx < len(raw_meanings) and raw_meanings[idx].strip() else "—"
-        ipa_val = get_fast_ipa(w)
-        vocab.append({
-            "word": w,
-            "ipa": ipa_val,
-            "vi_phonetic": ipa_to_vietnamese_phonetic(ipa_val, w),
-            "meaning": meaning
-        })
+        vocab.append({"word": w, "ipa": get_fast_ipa(w), "meaning": meaning})
 
-    return jsonify({
-        "translation": translation,
-        "full_vi_phonetic": full_vi_phonetic,
-        "vocab": vocab
-    })
+    return jsonify({"translation": translation, "vocab": vocab})
+
+
+def cleanup_old_audio(max_age_seconds: int = 3600):
+    now = time.time()
+    for f in os.listdir(AUDIO_DIR):
+        path = os.path.join(AUDIO_DIR, f)
+        try:
+            if now - os.path.getmtime(path) > max_age_seconds:
+                os.remove(path)
+        except Exception:
+            pass
 
 
 @app.route("/tts", methods=["POST"])
@@ -946,11 +857,7 @@ def tts():
     if not text:
         return jsonify({"error": "Nội dung trống"}), 400
 
-    for f in os.listdir(AUDIO_DIR):
-        try:
-            os.remove(os.path.join(AUDIO_DIR, f))
-        except Exception:
-            pass
+    cleanup_old_audio()
 
     filename = f"{uuid.uuid4().hex}.mp3"
     filepath = os.path.join(AUDIO_DIR, filename)
@@ -958,16 +865,29 @@ def tts():
     chunks = split_chunks(paced_text, 2400)
 
     async def gen_all():
+        timings = []
+        base_ms = 0.0
         with open(filepath, "wb") as out_f:
             for c in chunks:
-                comm = edge_tts.Communicate(c, voice, rate=rate)
+                comm = edge_tts.Communicate(c, voice, rate=rate, boundary="WordBoundary")
+                chunk_end_ms = 0.0
                 async for chunk in comm.stream():
                     if chunk["type"] == "audio":
                         out_f.write(chunk["data"])
+                    elif chunk["type"] == "WordBoundary":
+                        word_text = chunk.get("text", "")
+                        if not re.match(r"[A-Za-z]", word_text):
+                            continue
+                        start = base_ms + chunk["offset"] / 10000
+                        end = start + chunk["duration"] / 10000
+                        timings.append([start, end])
+                        chunk_end_ms = max(chunk_end_ms, chunk["offset"] / 10000 + chunk["duration"] / 10000)
+                base_ms += chunk_end_ms + 250
+        return timings
 
     try:
-        asyncio.run(gen_all())
-        return jsonify({"url": f"/audio/{filename}"})
+        timings = asyncio.run(gen_all())
+        return jsonify({"url": f"/audio/{filename}", "timings": timings})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -979,6 +899,6 @@ def audio(filename):
 
 
 if __name__ == "__main__":
-    print("Dang chay tai http://127.0.0.1:5050")
-    threading.Timer(1.0, lambda: webbrowser.open("http://127.0.0.1:5050")).start()
-    app.run(host="127.0.0.1", port=5050, debug=False, threaded=True)
+    port = int(os.environ.get("PORT", 5050))
+    print(f"Dang chay tai port {port}")
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
